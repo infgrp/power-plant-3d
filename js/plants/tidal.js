@@ -162,7 +162,7 @@
       const bulb = PP.makeShell(ctx, "bulb", { profile: bulbProf, thickness: 0.08, gap: PP.GAP_H, mat: bulbMat, tess: 64 });
       bulb.node.position.set(0, PY, 0);
       PP.info(bulb.node, "벌브 (전구 모양 통)", "물속에 잠긴 지름 8 m 남짓의 강철 통. 안에 발전기가 들어 있고, 물이 이 통을 감싸고 매끄럽게 흘러 뒤쪽 러너로 간다. 앞을 잘라 발전기를 보이게 했다.");
-      const gen = PP.makeGenerator(ctx, { length: 3.4, radius: 1.5, poles: 8, position: V3(-4.6, PY, 0), turns: 2, shaftLen: 9.6, shaftShift: 3.4 });
+      const gen = PP.makeGenerator(ctx, { length: 3.4, radius: 1.45, poles: 8, position: V3(-4.6, PY, 0), turns: 3, shaftLen: 9.6, shaftShift: 3.4, detail: true });
       // 수직갱(점검 통로) + 사다리
       const shaft = PP.makeShell(ctx, "accessShaft", { profile: [[PY + 1.6, 0.85], [DECK + 0.4, 0.85]], thickness: 0.06, gap: PP.GAP_V, mat: M.mat("shaftMat", { color: "#8fa3b5", metal: true, double: true }) });
       shaft.node.rotation.z = Math.PI / 2; shaft.node.position.set(-5.2, 0, 0);
@@ -396,6 +396,83 @@
       ctx.label("배수 수문 (8 문)", V3(-2.5, DECK + 12.6, (SL_Z0 + SL_Z1) / 2), { cls: "big" });
       ctx.label("방조제", V3(0, DECK + 1, SL_Z1 + 40), { cls: "big" });
       ctx.label("달", V3(0, 0, 0), { node: moon });
+
+      /* ── 갯벌: 썰물 때 드러나는 바다 쪽 진흙 벌판 ── */
+      const mudT = new B.DynamicTexture("mudTex", 512, scene, true);
+      { const g = mudT.getContext(); g.fillStyle = "#7a6a52"; g.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += 6) { g.strokeStyle = `rgba(${90 + Math.random() * 30},${80 + Math.random() * 25},${62 + Math.random() * 20},.55)`; g.lineWidth = 2; g.beginPath(); g.moveTo(0, y); for (let x = 0; x <= 512; x += 16) g.lineTo(x, y + 2.5 * Math.sin(x * 0.08 + y)); g.stroke(); }
+        for (let i = 0; i < 2500; i++) { const v = Math.random(); g.fillStyle = `rgba(${60 + v * 60},${55 + v * 50},${45 + v * 40},.5)`; g.fillRect(Math.random() * 512, Math.random() * 512, 2, 2); }
+        g.strokeStyle = "rgba(40,90,120,.5)"; g.lineWidth = 5; for (let k = 0; k < 6; k++) { g.beginPath(); let x = Math.random() * 512; g.moveTo(x, 0); for (let y = 0; y <= 512; y += 20) { x += (Math.random() - 0.5) * 30; g.lineTo(x, y); } g.stroke(); }
+        mudT.update(); }
+      mudT.uScale = 18; mudT.vScale = 36;
+      const mudM = M.mat("mudMat", { color: "#ffffff", spec: 0.5, power: 40 }); mudM.ambientColor = new B.Color3(0.5, 0.45, 0.38); mudM.diffuseTexture = mudT;
+      const mud = B.MeshBuilder.CreateGround("mudflat", { width: 150, height: 300, subdivisions: 50, updatable: true }, scene);
+      { const pos = mud.getVerticesData(B.VertexBuffer.PositionKind);
+        for (let i = 0; i < pos.length; i += 3) { const u = (pos[i] + 75) / 150; pos[i + 1] = lerp(3.2, -5, Math.pow(u, 1.2)) + 0.35 * Math.sin(pos[i + 2] * 0.15) * Math.cos(pos[i] * 0.2); }
+        mud.updateVerticesData(B.VertexBuffer.PositionKind, pos); const nr = []; B.VertexData.ComputeNormals(pos, mud.getIndices(), nr); mud.updateVerticesData(B.VertexBuffer.NormalKind, nr); }
+      mud.position.set(-155, 0, 220); mud.material = mudM; mud.receiveShadows = true; mud.metadata = { noShadow: true };
+      PP.info(mud, "갯벌", "밀물 때 잠기고 썰물 때 드러나는 진흙 벌판. 조차가 큰 서해안에 넓게 펼쳐져 있다. 조개·게·갯지렁이와 철새가 사는 생태계의 보물이라, 조력 발전소를 지을 때 갯벌을 지키는 일이 큰 과제가 된다.");
+      ctx.label("갯벌 (썰물 때 드러남)", V3(-175, 3, 120), { cls: "big" });
+
+      /* ── 수위표: 바다와 호수의 물 높이 눈금 ── */
+      const gaugeW = B.MeshBuilder.CreateCylinder("gaugeW", { height: 0.5, diameter: 0.5, tessellation: 12 }, scene); gaugeW.material = M.white;
+      const gaugeR = B.MeshBuilder.CreateCylinder("gaugeR", { height: 0.5, diameter: 0.5, tessellation: 12 }, scene); gaugeR.material = M.mat("gaugeRed", { color: "#d0392b", spec: 0.2 });
+      for (const gx of [XS - 7, XL + 7]) for (let y = -6; y < 6; y += 0.5) (Math.round(y * 2) % 2 ? gaugeR : gaugeW).thinInstanceAdd(B.Matrix.Translation(gx, y + 0.25, ZF + 4));
+      PP.info(gaugeW, "수위표", "0.5 m 마다 빨강·흰색을 번갈아 칠한 눈금 기둥. 바다와 호수의 물 높이 차(낙차)를 한눈에 읽을 수 있다.");
+      PP.info(gaugeR, "수위표", "0.5 m 마다 빨강·흰색을 번갈아 칠한 눈금 기둥.");
+
+      /* ── 물살 화살표: 바다의 흐름(밀물 때 둑 쪽으로, 썰물 때 바다 쪽으로) ── */
+      const chev = B.MeshBuilder.CreateDisc("chevron", { radius: 1, tessellation: 3 }, scene);
+      chev.rotation.x = Math.PI / 2; chev.bakeCurrentTransformIntoVertices();
+      chev.material = M.mat("chevMat", { color: "#e9f8ff", unlit: true }); chev.material.alpha = 0.7; chev.isPickable = false; chev.alwaysSelectAsActiveMesh = true; chev.metadata = { noShadow: true };
+      const NCH = 48, chBuf = new Float32Array(16 * NCH), chs = [];
+      for (let i = 0; i < NCH; i++) { chs.push({ x: lerp(-90, -16, Math.random()), z: lerp(4, 110, Math.random()) }); chBuf[i * 16 + 15] = 1; }
+      chev.thinInstanceSetBuffer("matrix", chBuf, 16, false);
+      if (ctx.glow) ctx.glow.addExcludedMesh(chev);
+
+      /* ── 배: 파도에 따라 흔들림 ── */
+      const boat = new B.TransformNode("boat", scene);
+      { const hull = B.MeshBuilder.CreateCapsule("hull", { radius: 1.3, height: 9, orientation: B.Vector3.Right(), tessellation: 16 }, scene); hull.scaling.y = 0.55; hull.parent = boat; hull.material = M.mat("hullMat", { color: "#c0392b", spec: 0.3 });
+        const deck = B.MeshBuilder.CreateBox("boatDeck", { width: 8, height: 0.2, depth: 2.2 }, scene); deck.position.y = 0.6; deck.parent = boat; deck.material = M.white;
+        const cab = B.MeshBuilder.CreateBox("boatCabin", { width: 2.6, height: 1.6, depth: 1.8 }, scene); cab.position.set(-1.2, 1.5, 0); cab.parent = boat; cab.material = M.mat("cabinMat", { color: "#f2f2f2", spec: 0.3 });
+        const mastB = B.MeshBuilder.CreateCylinder("boatMast", { height: 3, diameter: 0.1 }, scene); mastB.position.set(0.8, 2.2, 0); mastB.parent = boat; mastB.material = M.steel;
+        PP.info(hull, "어선", "조력 발전소 앞바다는 고기잡이배가 다니는 곳이기도 하다. 밀물과 썰물에 따라 배도 함께 오르내린다."); }
+
+      /* ── 송전탑: 둑 위로 육지까지 ── */
+      const pyl = [];
+      for (const [lx, lz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pyl.push(B.MeshBuilder.CreateTube("pl", { path: [V3(lx * 1.3, 0, lz * 1.3), V3(lx * 0.3, 18, lz * 0.3)], radius: 0.08 }, scene));
+      for (const y of [6, 11, 15]) { const k = 1.3 - 1.0 * (y / 18); pyl.push(B.MeshBuilder.CreateTube("pr", { path: [V3(-k, y, -k), V3(k, y, -k), V3(k, y, k), V3(-k, y, k), V3(-k, y, -k)], radius: 0.05 }, scene)); }
+      for (const y of [13, 16.5]) { const a = B.MeshBuilder.CreateBox("pa", { width: 6, height: 0.2, depth: 0.2 }, scene); a.position.y = y; pyl.push(a); }
+      const pylon = B.Mesh.MergeMeshes(pyl, true); pylon.material = M.steel; pylon.position.set(8.5, DECK - 0.5, SL_Z1 + 30);
+      PP.info(pylon, "송전탑", "발전소에서 높인 전압의 전기를 둑을 따라 육지의 전력망으로 보낸다.");
+      const pylZ = [SL_Z1 + 30];
+      for (let z = SL_Z1 + 90; z < WALL_Z1 - 10; z += 60) { const pi = pylon.createInstance("pylon"); pi.position.set(8.5, DECK - 0.5, z); pylZ.push(z); }
+      const wireM = M.mat("hvwire", { color: "#3a3a3a", spec: 0.3 });
+      for (const [dx, y] of [[-2.8, 13], [2.8, 13], [-2.8, 16.5], [2.8, 16.5]]) {
+        const pts = [];
+        for (let i = 0; i < pylZ.length - 1; i++) for (let k = 0; k <= 10; k++) { const t = k / 10; pts.push(V3(8.5 + dx, DECK - 0.5 + y - 2.2 * Math.sin(Math.PI * t), lerp(pylZ[i], pylZ[i + 1], t))); }
+        const w = B.MeshBuilder.CreateTube("hv", { path: pts, radius: 0.05 }, scene); w.material = wireM; w.isPickable = false;
+      }
+
+      /* ── 조석의 원리 모형: 지구·달·바다의 부풂 ── */
+      const ED = V3(-130, 46, 250);
+      const tideRoot = new B.TransformNode("tideModel", scene); tideRoot.position = ED;
+      const earthT = new B.DynamicTexture("earthTex", { width: 512, height: 256 }, scene, true);
+      { const g = earthT.getContext(); g.fillStyle = "#1d5fa8"; g.fillRect(0, 0, 512, 256); g.fillStyle = "#5f9a4e";
+        for (const [x, y, rx, ry] of [[120, 80, 50, 40], [140, 150, 30, 50], [300, 90, 80, 45], [330, 160, 25, 35], [430, 170, 35, 22], [260, 60, 30, 18]]) { g.beginPath(); g.ellipse(x, y, rx, ry, 0.3, 0, TAU); g.fill(); }
+        g.fillStyle = "#f2f2f2"; g.fillRect(0, 0, 512, 14); g.fillRect(0, 242, 512, 14); earthT.update(); }
+      const earth = B.MeshBuilder.CreateSphere("earth", { diameter: 8, segments: 32 }, scene); earth.parent = tideRoot;
+      const em = M.mat("earthMat", { color: "#ffffff", spec: 0.3 }); em.diffuseTexture = earthT; em.emissiveColor = new B.Color3(0.25, 0.25, 0.28); earth.material = em;
+      const site = B.MeshBuilder.CreateSphere("site", { diameter: 0.7, segments: 10 }, scene); site.parent = earth; site.position.set(4.05, 0, 0); site.material = M.mat("siteMat", { color: "#ffd23f", emissive: "#ffd23f", glow: 0.8 });
+      const bulge = B.MeshBuilder.CreateSphere("bulge", { diameter: 8.6, segments: 32 }, scene); bulge.parent = tideRoot; bulge.scaling.set(1.22, 0.92, 0.92);
+      bulge.material = M.mat("bulgeMat", { color: "#4ab4ff", alpha: 0.32, spec: 0.9 }); bulge.metadata = { noShadow: true, noOcclude: true };
+      const mini = B.MeshBuilder.CreateSphere("miniMoon", { diameter: 2.4, segments: 20 }, scene); mini.parent = tideRoot; mini.material = moon.material;
+      const orbit = B.MeshBuilder.CreateTorus("moonOrbit", { diameter: 28, thickness: 0.08, tessellation: 96 }, scene); orbit.parent = tideRoot; orbit.material = M.mat("orbitMat", { color: "#c9d6e2", unlit: true });
+      PP.info(earth, "조석의 원리", "달이 당기는 힘은 달에 가까운 쪽 바다에 더 세고 먼 쪽에는 약하다. 그 차이(기조력) 때문에 바다가 달 쪽과 반대쪽 두 곳에서 부풀어 오른다(파란 껍질). 지구가 하루 한 바퀴 도는 동안 노란 점(시화호)은 부푼 곳을 두 번 지나므로 하루에 밀물이 두 번 온다(약 12시간 25분마다).");
+      PP.info(bulge, "부푼 바다", "달 쪽과 그 반대쪽으로 바닷물이 부풀어 오른 모습(크게 과장했다). 이 부푼 곳을 지날 때가 밀물이다.");
+      ctx.label("조석의 원리 (지구·달)", ED.add(V3(0, 8, 0)), { cls: "big" });
+      ctx.label("시화호", V3(4.4, 0.4, 0), { node: earth, cls: "val" });
+
       const stateTag = ctx.label("", V3(0, DECK + 14, ZF), { cls: "big" });
 
       const s = { t: 0, hs: 0, hl: -1, mode: "대기", omega: 0, theta: 0, P: 0, gateY: 0, hist: [] };
@@ -446,6 +523,23 @@
         const cur = dir * 0.9 + sluice * 0.6;
         sea.setDrift(cur, 0); lake.setDrift(cur, 0);
         sea.update(dt); lake.update(dt);
+        // 물살 화살표
+        const cflow = dir > 0 || sluice > 0 ? 1 : dir < 0 || sluice < 0 ? -1 : 0, cmag = Math.abs(cur) + (cflow ? 0.3 : 0);
+        for (let i = 0; i < NCH; i++) {
+          const c = chs[i], o = i * 16;
+          c.x += cflow * (2 + 6 * cmag) * dt * (1 - (c.x + 90) / 160 * 0.3);
+          if (c.x > -15) c.x = -90; if (c.x < -90) c.x = -15;
+          const y = sea.heightAt(c.x, c.z) + 0.25, sc = cflow ? 1.1 : 0, ang = cflow > 0 ? 0 : Math.PI;
+          chBuf[o] = Math.cos(ang) * sc; chBuf[o + 2] = -Math.sin(ang) * sc; chBuf[o + 5] = sc; chBuf[o + 8] = Math.sin(ang) * sc * 0.55; chBuf[o + 10] = Math.cos(ang) * sc * 0.55;
+          chBuf[o + 12] = c.x; chBuf[o + 13] = y; chBuf[o + 14] = c.z;
+        }
+        chev.thinInstanceBufferUpdated("matrix");
+        // 배
+        { const bx = -70 + 14 * Math.sin(s.t * 0.05), bz = 70, h0 = sea.heightAt(bx, bz), hx = sea.heightAt(bx + 3, bz), hz = sea.heightAt(bx, bz + 1.5);
+          boat.position.set(bx, h0 + 0.1, bz); boat.rotation.z = Math.atan2(hx - h0, 3); boat.rotation.x = -Math.atan2(hz - h0, 1.5); }
+        // 조석 모형: 지구는 돌고, 부푼 바다는 늘 달 쪽을 향한다
+        { const mA = s.t * 0.15, sA = mA + ph / 2 - Math.PI / 4;
+          mini.position.set(14 * Math.cos(mA), 0, 14 * Math.sin(mA)); bulge.rotation.y = -mA; earth.rotation.y = -sA; }
         // 달: 밀물(수위 최고) 때 높이 뜸
         const ma = ph - Math.PI / 2;
         moon.position.set(-160 * Math.sin(ma) * 0.6, 60 + 120 * Math.cos(ma), 280);
@@ -466,6 +560,8 @@
           bulb: { label: "벌브 속 발전기", target: [-4.2, PY, 0], alpha: -Math.PI / 2 - 0.5, beta: 1.05, radius: 11 },
           runner: { label: "러너·안내 날개", target: [2.2, PY, 0], alpha: -Math.PI / 2 + 0.55, beta: 1.15, radius: 10 },
           deck: { label: "상판·크레인", target: [0, DECK + 3, bayZ(4)], alpha: -Math.PI / 2 - 0.9, beta: 0.95, radius: 48 },
+          tide: { label: "조석의 원리", target: [-130, 46, 250], alpha: -Math.PI / 2 - 0.3, beta: 1.15, radius: 46 },
+          mudflat: { label: "갯벌·바다", target: [-160, 0, 150], alpha: -Math.PI / 2 + 0.25, beta: 1.12, radius: 120 },
           gate: { label: "배수 수문", target: [-2, 0, (SL_Z0 + SL_Z1) / 2], alpha: -Math.PI + 0.35, beta: 1.15, radius: 70 },
         },
         update,
