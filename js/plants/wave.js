@@ -239,7 +239,7 @@
       // 발전기 (덕트 위, 같은 축)
       const gnode = new B.TransformNode("gnode", scene);
       gnode.position.set(DX, HB + 7.6, 0); gnode.rotation.z = Math.PI / 2;
-      const gen = PP.makeGenerator(ctx, { parent: gnode, length: 2.8, radius: 1.45, poles: 4, gap: PP.GAP_V, shaftLen: 6.4, shaftShift: -2.6, turns: 2 });
+      const gen = PP.makeGenerator(ctx, { parent: gnode, length: 2.8, radius: 1.4, poles: 4, gap: PP.GAP_V, shaftLen: 6.4, shaftShift: -2.6, turns: 3, detail: true });
       const gframe = [];
       for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const leg = B.MeshBuilder.CreateBox("gleg", { width: 0.22, height: 1.6, depth: 0.22 }, scene); leg.position.set(DX + sx * 1.6, HB + 6.15, sz * 1.6); gframe.push(leg); }
       const gplate = B.MeshBuilder.CreateBox("gplate", { width: 3.8, height: 0.22, depth: 3.8 }, scene); gplate.position.set(DX, HB + 6.25, 0); gframe.push(gplate);
@@ -275,6 +275,56 @@
       ctx.label("테트라포드", V3(1, 2.5, Z0 + 4));
       ctx.label("앞 커튼벽", V3(-1.0, -1.8, -ZW + 0.4));
 
+      /* ── 물 입자의 원운동: 파도가 지나가도 물은 제자리에서 원을 그린다 (깊을수록 작은 원) ── */
+      const ORB_Z = Z0 - 0.35, ox = [], oy = [];
+      for (let x = -96; x <= -8; x += 8) for (let y = 0; y >= BOT + 1; y -= 1.6) { ox.push(x); oy.push(y); }
+      const NO = ox.length;
+      const odot = B.MeshBuilder.CreateSphere("orbitDot", { diameter: 0.46, segments: 8 }, scene);
+      odot.material = M.mat("orbitDotMat", { color: "#ffd23f", unlit: true }); odot.isPickable = true; odot.alwaysSelectAsActiveMesh = true; odot.metadata = { noShadow: true, noOcclude: true };
+      const ring = B.MeshBuilder.CreateTorus("orbitRing", { diameter: 2, thickness: 0.07, tessellation: 40 }, scene);
+      ring.rotation.x = Math.PI / 2; ring.bakeCurrentTransformIntoVertices();
+      ring.material = M.mat("orbitRingMat", { color: "#fff2b0", unlit: true }); ring.material.alpha = 0.75; ring.isPickable = false; ring.alwaysSelectAsActiveMesh = true; ring.metadata = { noShadow: true, noOcclude: true };
+      if (ctx.glow) { ctx.glow.addExcludedMesh(odot); ctx.glow.addExcludedMesh(ring); }
+      const odBuf = new Float32Array(16 * NO), rgBuf = new Float32Array(16 * NO);
+      for (let i = 0; i < NO; i++) { odBuf[i * 16 + 15] = rgBuf[i * 16 + 15] = 1; }
+      odot.thinInstanceSetBuffer("matrix", odBuf, 16, false); ring.thinInstanceSetBuffer("matrix", rgBuf, 16, false);
+      PP.info(odot, "물 입자의 원운동", "파도가 지나갈 때 물은 파도를 따라 앞으로 흘러가지 않고 제자리에서 원을 그리며 돈다. 수면 가까이는 원이 파고만큼 크고, 깊어질수록 원이 빠르게 작아진다(반파장 깊이에서 약 1/23). 에너지만 앞으로 전해지는 것이다. 그래서 파력 발전은 수면 가까이에서 에너지를 얻는다.");
+      ctx.label("물 입자의 원운동", V3(-50, 1.5, ORB_Z), { cls: "val" });
+
+      /* ── 공기 압력계 · 안전 밸브 · 배기 안개 · 파랑 관측 부이 ── */
+      const relief = B.MeshBuilder.CreateCylinder("reliefValve", { height: 0.8, diameter: 0.9, tessellation: 20 }, scene);
+      relief.position.set(2.2, ROOF + RT + 0.4, -2.6); relief.material = M.mat("reliefMat", { color: "#c0392b", metal: true });
+      PP.info(relief, "안전 밸브", "폭풍 때 공기실 압력이 너무 높아지면 열려 공기를 내보내 터빈과 구조물을 보호한다.");
+      const reliefPuff = PP.particles(ctx, { emitter: V3(2.2, ROOF + RT + 0.9, -2.6), min: V3(-0.2, 0, -0.2), max: V3(0.2, 0, 0.2), tex: ctx.cloud || (ctx.cloud = PP.cloudTexture(scene)), spin: 1,
+        minSize: 0.6, maxSize: 1.4, grow: 2, minLife: 0.6, maxLife: 1.2, rate: 0, p0: 3, p1: 5, c1: "#ffffffc0", c2: "#eaf6ffa0", dead: "#ffffff00", d1: V3(-0.3, 1, -0.3), d2: V3(0.3, 1.4, 0.3), capacity: 200 });
+      const exhaustMist = PP.particles(ctx, { emitter: V3(hx1 + 2.7, HB + 5.9, 0), min: V3(0, -0.8, -0.9), max: V3(0.2, 0.8, 0.9), tex: ctx.cloud, spin: 0.8,
+        minSize: 0.5, maxSize: 1.2, grow: 2.2, minLife: 0.6, maxLife: 1.3, rate: 0, p0: 2, p1: 4, c1: "#ffffffa0", c2: "#e8f6ff80", dead: "#ffffff00", d1: V3(1, 0.2, -0.3), d2: V3(1.6, 0.6, 0.3), capacity: 300 });
+      const gaugeT = new B.DynamicTexture("pGauge", { width: 256, height: 256 }, scene, true);
+      const drawGauge = (p) => {
+        const g = gaugeT.getContext(); g.clearRect(0, 0, 256, 256);
+        g.fillStyle = "#f6f1e4"; g.beginPath(); g.arc(128, 128, 120, 0, TAU); g.fill(); g.lineWidth = 8; g.strokeStyle = "#333"; g.stroke();
+        g.lineWidth = 4; for (let i = -5; i <= 5; i++) { const a = -Math.PI / 2 + (i / 5) * 2.2; g.beginPath(); g.moveTo(128 + 95 * Math.cos(a), 128 + 95 * Math.sin(a)); g.lineTo(128 + 112 * Math.cos(a), 128 + 112 * Math.sin(a)); g.stroke(); }
+        g.fillStyle = "#333"; g.font = "bold 26px sans-serif"; g.textAlign = "center"; g.fillText("0", 128, 60); g.fillText("−", 40, 150); g.fillText("+", 216, 150); g.font = "22px sans-serif"; g.fillText("kPa", 128, 200);
+        const a = -Math.PI / 2 + clamp(p / 4, -1, 1) * 2.2; g.strokeStyle = "#d0281b"; g.lineWidth = 7; g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + 88 * Math.cos(a), 128 + 88 * Math.sin(a)); g.stroke();
+        g.fillStyle = "#111"; g.beginPath(); g.arc(128, 128, 10, 0, TAU); g.fill(); gaugeT.update();
+      };
+      drawGauge(0);
+      const gauge = B.MeshBuilder.CreatePlane("pressureGauge", { size: 1.3 }, scene);
+      const gm = new B.StandardMaterial("pGaugeMat", scene); gm.emissiveTexture = gaugeT; gm.opacityTexture = gaugeT; gm.disableLighting = true; gm.diffuseColor = B.Color3.Black(); gm.backFaceCulling = false;
+      gauge.material = gm; gauge.position.set(DX - 2.3, HB + 1.6, -1.6); gauge.rotation.y = 0.3;
+      if (ctx.glow) ctx.glow.addExcludedMesh(gauge);
+      PP.info(gauge, "공기실 압력계", "공기실 공기의 압력이 바깥 공기보다 얼마나 높은지(+) 낮은지(−) 보여 준다. 물기둥이 올라가면 +, 내려가면 − 가 되어 바늘이 좌우로 흔들린다.");
+      const pTag = ctx.label("압력 0.0 kPa", V3(DX - 2.3, HB + 2.4, -1.6), { cls: "val" });
+      // 파랑 관측 부이
+      const buoy = new B.TransformNode("waveBuoy", scene);
+      { const bb = B.MeshBuilder.CreateSphere("buoyBody", { diameter: 2.2, segments: 20 }, scene); bb.scaling.y = 0.6; bb.parent = buoy; bb.material = M.mat("buoyMat", { color: "#f2c418", spec: 0.4 });
+        const bm = B.MeshBuilder.CreateCylinder("buoyMast", { height: 2.4, diameter: 0.12 }, scene); bm.position.y = 1.4; bm.parent = buoy; bm.material = M.steel;
+        const bl = B.MeshBuilder.CreateSphere("buoyLamp", { diameter: 0.32 }, scene); bl.position.y = 2.7; bl.parent = buoy; bl.material = M.mat("buoyLampMat", { color: "#552200", emissive: "#ffb020", unique: true });
+        buoy.lamp = bl.material;
+        PP.info(bb, "파랑 관측 부이", "바다에 띄워 파도의 높이와 주기를 재는 노란 부이. 그 값으로 공기실에 들어올 파도 에너지를 미리 알고 터빈을 조절한다."); }
+      const buoyTag = ctx.label("파랑 관측 부이", V3(-60, 3.5, 14), { cls: "val" });
+
+
       const s = { t: 0, omega: 60, theta: 0, lvl: 0, v: 0, P: 0, hist: [] };
       const g = 9.81;
       const update = (dt) => {
@@ -299,6 +349,20 @@
           ]);
         }
         sea.update(dt);
+        // 물 입자 원운동 (주된 너울 성분)
+        { const dx = sea.wa[0], A0 = sea.wa[2], k0 = sea.wa[3], w0 = sea.wb[0], Q0 = Math.max(0.6, sea.wb[1]), p0 = sea.wb[2];
+          for (let i = 0; i < NO; i++) {
+            const r = A0 * Math.exp(k0 * oy[i]), f = k0 * dx * ox[i] - w0 * sea.t + p0, o = i * 16;
+            const px = ox[i] + Q0 * r * Math.cos(f), py = sea.level + oy[i] + r * Math.sin(f);
+            odBuf[o] = odBuf[o + 5] = odBuf[o + 10] = 1; odBuf[o + 12] = px; odBuf[o + 13] = py; odBuf[o + 14] = ORB_Z;
+            rgBuf[o] = Q0 * r; rgBuf[o + 5] = r; rgBuf[o + 10] = 1; rgBuf[o + 12] = ox[i]; rgBuf[o + 13] = sea.level + oy[i]; rgBuf[o + 14] = ORB_Z;
+          }
+          odot.thinInstanceBufferUpdated("matrix"); ring.thinInstanceBufferUpdated("matrix"); }
+        // 부이
+        { const bx = -60, bz = 14, h0 = sea.heightAt(bx, bz), hx = sea.heightAt(bx + 1, bz);
+          buoy.position.set(bx, h0 + 0.2, bz); buoy.rotation.z = Math.atan2(hx - h0, 1);
+          buoyTag.pos.set(bx, h0 + 3.8, bz); buoyTag.set(`파고 ${H.toFixed(1)} m · 주기 ${T.toFixed(1)} s`);
+          buoy.lamp.emissiveColor.set(Math.sin(performance.now() / 400) > 0.3 ? 1 : 0.1, 0.7 * (Math.sin(performance.now() / 400) > 0.3 ? 1 : 0.1), 0.1); }
         // 물기둥: 입구(x = 0)의 바다 수위를 조금 늦게, 조금 작게 따라간다
         const lagT = 0.45;
         const yNow = sea.heightAt(-0.4, 0, sea.t - lagT), yPrev = sea.heightAt(-0.4, 0, sea.t - lagT - 0.05);
@@ -330,6 +394,10 @@
         air.update(dt, s.v * 0.55); air2.update(dt, s.v * 0.55);
         air.density = air2.density = clamp(Math.abs(s.v) / 3, 0.25, 1);
         lvlTag.pos.y = s.lvl + 0.6;
+        const pk = Math.sign(s.v) * 0.5 * 1.2 * s.v * s.v * 0.05; s.pk = pk;
+        drawGauge(pk); pTag.set(`압력 ${pk >= 0 ? "+" : "−"}${Math.abs(pk).toFixed(1)} kPa`);
+        exhaustMist.emitRate = s.v > 0.8 ? 40 * Math.min(1, s.v / 4) : 0;
+        reliefPuff.emitRate = Math.abs(pk) > 3 ? 60 : 0;
         airTag.set(Math.abs(s.v) < 0.6 ? "공기 멈춤 (흐름이 바뀌는 순간)" : s.v > 0 ? "공기 ↑ 밀려 나감" : "공기 ↓ 빨려 들어옴");
         s.hist.push([s.t, s.lvl / Math.max(0.5, A), s.v / Math.max(1, vAmp), s.omega]);
         while (s.hist.length && s.hist[0][0] < s.t - 2.2 * T) s.hist.shift();
@@ -346,6 +414,7 @@
           turbine: { label: "웰스 터빈", target: [DX, 8.6, 0], alpha: -Math.PI / 2 - 0.3, beta: 0.95, radius: 9 },
           gen: { label: "발전기", target: [DX, 13.6, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.05, radius: 9 },
           side: { label: "옆에서 (파도 단면)", target: [-14, -2, -16], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.04, radius: 44 },
+          orbit: { label: "물 입자 원운동", target: [-40, -4, -16], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.03, radius: 34 },
           surface: { label: "수면 가까이", target: [-12, 0.5, 4], alpha: -Math.PI / 2 - 0.9, beta: 1.36, radius: 26 },
         },
         update,
@@ -357,6 +426,7 @@
             ["터빈 회전수", ((s.omega * 60) / TAU).toFixed(0) + " rpm", "good"],
             ["순간 전기 출력", s.P.toFixed(0) + " kW"],
             ["평균 전기 출력", s.Pbar.toFixed(0) + " kW", "good"],
+            ["공기실 압력", (s.pk >= 0 ? "+" : "−") + Math.abs(s.pk || 0).toFixed(1) + " kPa", Math.abs(s.pk || 0) > 3 ? "warn" : ""],
           ];
         },
         draw(gc, w, h) {
