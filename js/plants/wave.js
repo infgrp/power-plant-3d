@@ -1,11 +1,11 @@
 /* 파력 발전 (진동 수주형, OWC) — 파도가 공기실의 물기둥을 오르내리게 하고, 밀려 나가고 빨려 드는 공기가 웰스 터빈을 돌린다 */
 "use strict";
 (function () {
-  const B = BABYLON, PP = window.PP, V3 = PP.V3, TAU = PP.TAU, clamp = PP.clamp;
+  const B = BABYLON, PP = window.PP, V3 = PP.V3, TAU = PP.TAU, clamp = PP.clamp, lerp = PP.lerp;
   PP.plants = PP.plants || [];
 
   PP.plants.push({
-    id: "wave", name: "파력 발전소 (진동 수주형)", short: "파력", icon: "🌊",
+    id: "wave", name: "파력 발전소 (진동 수주형)", short: "파력", icon: "🌊", ssao: true,
     sub: "파도가 공기실 안의 물기둥을 오르내리게 하면, 공기가 덕트로 밀려 나갔다 빨려 들며 터빈을 돌린다",
     chain: ["파도의 에너지", "물기둥의 오르내림", "공기의 흐름 (웰스 터빈)", "전기 에너지"],
     controls: [
@@ -29,7 +29,7 @@
       ctx.hemi.intensity = 0.8;
       /* 바다 — 게르스트너 파 셰이더, 앞면은 잘라 낸 단면으로 */
       const Z0 = -16, Z1 = 36, BOT = -9;
-      const sea = PP.makeWater(ctx, { x0: -110, x1: 10, z0: Z0, z1: Z1, nx: 260, nz: 110, deep: "#08385c", shallow: "#1b8aa8", alpha: 0.93, hole: [0, 10, -6.0, 6.0], shore: [10, 3.4, 0, 6.0] });
+      const sea = PP.makeWater(ctx, { x0: -110, x1: 10, z0: Z0, z1: Z1, nx: 260, nz: 110, deep: "#08385c", shallow: "#1b8aa8", alpha: 0.93, hole: [-0.2, 10, -6.0, 6.0], shore: [10, 3.0, -1.2, 6.0] });
       PP.makeWaterSkirt(ctx, sea, { p0: [-110, Z0], p1: [10, Z0], bottom: BOT, n: 520 });
       PP.makeWaterSkirt(ctx, sea, { p0: [-110, Z1], p1: [-110, Z0], bottom: BOT, n: 80 });
       PP.info(sea.mesh, "파도", "바람이 바다 위를 불며 물에 넘겨 준 에너지가 파도로 멀리 전해진다. 물 알갱이는 제자리에서 원을 그리며 오르내리고, 에너지만 앞으로 나아간다. 그래서 파도는 마루가 뾰족하고 골이 넓고 둥글다. 앞면은 바다를 잘라 낸 단면이다.");
@@ -42,86 +42,238 @@
       sandTex.uScale = 20; sandTex.vScale = 6;
       const sandMat = M.mat("sandRipple", { color: "#ffffff", spec: 0.02 }); sandMat.diffuseTexture = sandTex; bed.material = sandMat;
 
-      /* 해안 절벽 */
-      const rock = M.mat("rock", { color: "#7d7466", spec: 0.05 });
-      const land = B.MeshBuilder.CreateBox("land", { width: 50, height: 13, depth: Z1 - Z0 }, scene);
-      land.position.set(10 + 25, -3.5, (Z0 + Z1) / 2); land.material = rock;
-      const top = B.MeshBuilder.CreateBox("landTop", { width: 50, height: 0.4, depth: Z1 - Z0 }, scene);
-      top.position.set(35, 3.2, (Z0 + Z1) / 2); top.material = M.ground; top.isPickable = false;
+      const DXr = 5;
+      /* ── 재질 ── */
+      const speck = (name, base, n, dot, sz = 256) => {
+        const t = new B.DynamicTexture(name, sz, scene, true), g = t.getContext();
+        g.fillStyle = base; g.fillRect(0, 0, sz, sz);
+        for (let i = 0; i < n; i++) { const v = Math.random(); g.fillStyle = dot(v); const r = 1 + Math.random() * 2.5; g.fillRect(Math.random() * sz, Math.random() * sz, r, r); }
+        t.update(); return t;
+      };
+      const conTex = speck("wConTex", "#cbc6ba", 4000, (v) => `rgba(${120 + v * 80},${118 + v * 76},${110 + v * 70},.35)`);
+      conTex.uScale = conTex.vScale = 0.15;
+      const cw = M.mat("chamberMat", { color: "#ffffff", spec: 0.08, double: true }); cw.diffuseTexture = conTex;
+      const cutTex = new B.DynamicTexture("wCutTex", 256, scene, true);
+      { const g = cutTex.getContext(); g.fillStyle = "#b9b3a6"; g.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 900; i++) { const v = Math.random(); g.fillStyle = `rgba(${90 + v * 70},${88 + v * 66},${80 + v * 60},.7)`; g.beginPath(); g.arc(Math.random() * 256, Math.random() * 256, 1.5 + Math.random() * 4, 0, TAU); g.fill(); }
+        cutTex.update(); }
+      cutTex.uScale = cutTex.vScale = 0.2;
+      const cutMat = M.mat("wCut", { color: "#ffffff", spec: 0.05, double: true }); cutMat.diffuseTexture = cutTex;
+      const rockTex = speck("wRockTex", "#7a7268", 6000, (v) => `rgba(${60 + v * 100},${56 + v * 92},${50 + v * 84},.55)`);
+      rockTex.uScale = rockTex.vScale = 0.35;
 
-      /* 물보라 (절벽·공기실 앞벽에 부딪힐 때) */
+      /* ── 해안 절벽: 바위 높이 지형 (가파른 면 + 풀 덮인 위) ── */
+      const CX = 10;                               // 절벽 아래 끝
+      const cliffH = (x, z) => {
+        const n = 0.8 * Math.sin(z * 0.7) * Math.cos(x * 0.9) + 0.5 * Math.sin(z * 1.9 + x * 1.3) + 0.3 * Math.sin(z * 4.1 - x * 2.7);
+        const t = PP.clamp((x - CX + 0.6 * Math.sin(z * 0.35)) / 3.2, 0, 1);
+        return lerp(BOT - 0.5, 4.2, Math.pow(t, 0.55)) + n * (t > 0 && t < 1 ? 1 : 0.35) + (x > 30 ? Math.sin(z * 0.15 + x * 0.1) * 1.2 : 0);
+      };
+      const NXC = 90, NZC = 120, cx0 = CX - 1, cx1 = 70;
+      const cliff = B.MeshBuilder.CreateGround("cliff", { width: 1, height: Z1 - Z0, subdivisionsX: NXC, subdivisionsY: NZC, updatable: true }, scene);
+      {
+        const pos = cliff.getVerticesData(B.VertexBuffer.PositionKind), col = [], uv = [];
+        for (let i = 0; i < pos.length; i += 3) {
+          const u = pos[i] + 0.5, x = lerp(cx0, cx1, Math.pow(u, 1.8)), z = pos[i + 2] + (Z0 + Z1) / 2, y = cliffH(x, z);
+          pos[i] = x; pos[i + 1] = y; pos[i + 2] = z;
+          const top = PP.clamp((y - 3.0) / 0.8, 0, 1), wet = PP.clamp((0.8 - y) / 2, 0, 1);
+          col.push(lerp(lerp(1, 0.55, wet), 0.62, top), lerp(lerp(1, 0.52, wet), 0.86, top), lerp(lerp(1, 0.5, wet), 0.48, top), 1);
+          uv.push(z * 0.5, y * 0.5 + x * 0.2);
+        }
+        cliff.setVerticesData(B.VertexBuffer.PositionKind, pos);
+        cliff.setVerticesData(B.VertexBuffer.ColorKind, col, false, 4);
+        cliff.setVerticesData(B.VertexBuffer.UVKind, uv);
+        const nr = []; B.VertexData.ComputeNormals(pos, cliff.getIndices(), nr); cliff.setVerticesData(B.VertexBuffer.NormalKind, nr);
+        cliff.refreshBoundingInfo();
+      }
+      const cliffMat = M.mat("cliffMat", { color: "#ffffff", spec: 0.04 }); cliffMat.diffuseTexture = rockTex;
+      cliff.material = cliffMat; cliff.useVertexColors = true; cliff.receiveShadows = true;
+      PP.info(cliff, "해안 절벽", "파도가 부딪히는 바위 해안. 파력 발전소는 파도 에너지가 큰 바닷가 절벽이나 방파제에 붙여 짓는다.");
+      const seaRock = B.MeshBuilder.CreatePolyhedron("seaRock", { type: 2, size: 1 }, scene);
+      seaRock.material = M.mat("seaRockMat", { color: "#6c655c", spec: 0.05 });
+      for (let k = 0; k < 70; k++) { const sc = 0.5 + Math.random() * 1.6; seaRock.thinInstanceAdd(B.Matrix.Scaling(sc * 1.4, sc * 0.7, sc).multiply(B.Matrix.RotationYawPitchRoll(Math.random() * 6, Math.random() * 6, 0)).multiply(B.Matrix.Translation(lerp(-30, 8, Math.random()), BOT + 0.3, lerp(Z0, Z1, Math.random())))); }
+      seaRock.isPickable = false;
+
+      /* ── 테트라포드 소파 블록 (공기실 양옆) ── */
+      const tParts = [], dirs = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]];
+      for (const d of dirs) {
+        const v = V3(...d).normalize();
+        const leg = B.MeshBuilder.CreateCylinder("tLeg", { height: 1, diameterTop: 0.5, diameterBottom: 0.9, tessellation: 10 }, scene);
+        leg.position = v.scale(0.5);
+        const ax = B.Vector3.Cross(B.Axis.Y, v);
+        leg.rotationQuaternion = B.Quaternion.RotationAxis(ax.normalize(), Math.acos(v.y));
+        tParts.push(leg);
+      }
+      const tetra = B.Mesh.MergeMeshes(tParts, true);
+      tetra.material = M.mat("tetraMat", { color: "#bdb8ad", spec: 0.06 });
+      const mound = (x, side) => lerp(BOT + 0.3, 2.6, PP.clamp((x + 6) / 12, 0, 1));
+      for (const [za, zb] of [[Z0 + 1, -6.6], [6.6, Z1 - 1]]) {
+        for (let k = 0; k < 170; k++) {
+          const x = lerp(-6, CX + 1, Math.random()), z = lerp(za, zb, Math.random());
+          const y = Math.min(mound(x), cliffH(Math.max(x, CX - 0.5), z) + 1.5) - Math.random() * 1.2;
+          tetra.thinInstanceAdd(B.Matrix.Scaling(1.25, 1.25, 1.25).multiply(B.Matrix.RotationYawPitchRoll(Math.random() * 6, Math.random() * 6, Math.random() * 6)).multiply(B.Matrix.Translation(x, y, z)));
+        }
+      }
+      PP.info(tetra, "테트라포드 (소파 블록)", "다리가 넷인 콘크리트 블록. 서로 엇물려 쌓여 파도의 힘을 흩어 절벽과 구조물을 보호한다. 공기실 앞 입구만은 막지 않아 파도가 그대로 들어간다.");
+
+      /* 물보라 (공기실 앞벽 · 테트라포드에 부딪힐 때) */
       const sprayOpt = (emitter, min, max) => ({ emitter, min, max, capacity: 700, rate: 0, minSize: 0.45, maxSize: 1.3, minLife: 0.5, maxLife: 1.1,
         c1: "#ffffffaa", c2: "#e4f6ff88", dead: "#ffffff00", gravity: V3(0, -9.8, 0), d1: V3(-2.2, 4, -0.8), d2: V3(-0.4, 7, 0.8), p0: 0.8, p1: 1.6 });
-      const sprayC = PP.particles(ctx, sprayOpt(V3(-0.1, 0, 0), V3(0, 0, -5.8), V3(0, 0.2, 5.8)));
-      const sprayL = PP.particles(ctx, sprayOpt(V3(9.8, 0, 0), V3(0, 0, Z0 + 0.5), V3(0, 0.2, -6.3)));
-      const sprayR = PP.particles(ctx, sprayOpt(V3(9.8, 0, 0), V3(0, 0, 6.3), V3(0, 0.2, Z1 - 0.5)));
+      const sprayC = PP.particles(ctx, sprayOpt(V3(-1.2, 0, 0), V3(0, 0, -5.6), V3(0, 0.2, 5.6)));
+      const sprayL = PP.particles(ctx, sprayOpt(V3(-2, 0, 0), V3(0, 0, Z0 + 1), V3(2, 0.2, -6.6)));
+      const sprayR = PP.particles(ctx, sprayOpt(V3(-2, 0, 0), V3(0, 0, 6.6), V3(2, 0.2, Z1 - 1)));
 
-      /* 공기실 (챔버) */
-      const cw = M.mat("chamberMat", { color: "#c9c5bb", double: true });
-      const parts = [];
-      const add = (w, h, d, x, y, z) => { const b = B.MeshBuilder.CreateBox("cb", { width: w, height: h, depth: d }, scene); b.position.set(x, y, z); parts.push(b); return b; };
-      add(0.6, 14, 12, 9.7, -2, 0);                 // 뒤 벽
-      add(10, 14, 0.6, 5, -2, 5.7);                 // 먼 옆 벽
-      add(0.6, 7.2, 12, 0.3, 1.6, 0);               // 앞 벽 (아래가 뚫림)
-      add(10.6, 0.6, 3.9, 5, 5.3, -4.05); add(10.6, 0.6, 3.9, 5, 5.3, 4.05);   // 지붕 (가운데 구멍)
-      add(3.5, 0.6, 4.2, 1.75, 5.3, 0); add(3.5, 0.6, 4.2, 8.25, 5.3, 0);
-      const walls = B.Mesh.MergeMeshes(parts, true);
-      walls.material = cw;
-      const near = B.MeshBuilder.CreateBox("nearWall", { width: 10, height: 14, depth: 0.6 }, scene);
-      near.position.set(5, -2, -5.7); near.material = cw; near.isVisible = false;
+      /* ── 공기실 (케이슨): 기울어진 앞 커튼벽 · 경사 바닥 · 두꺼운 지붕 ── */
+      const ROOF = 5.0, RT = 1.0, ZW = 6.0, WT = 0.6;
+      const sidePoly = [[-1.7, ROOF + RT], [CX, ROOF + RT], [CX, BOT], [-2.6, BOT], [-1.0, -2.4]];
+      const lipPoly = [[-1.7, ROOF + RT], [0.1, ROOF + RT], [0.1, ROOF], [-0.2, -2.2], [-1.0, -2.4]];
+      const backPoly = [[CX - 0.6, ROOF + RT], [CX, ROOF + RT], [CX, BOT], [CX - 0.6, BOT]];
+      const floorPoly = [[-2.6, BOT], [CX, BOT], [CX, BOT + 2.6], [0.6, BOT + 0.8]];
+      const roofPoly = (xa, xb) => [[xa, ROOF + RT], [xb, ROOF + RT], [xb, ROOF], [xa, ROOF]];
+      const sides = [], caps = [];
+      const addE = (e) => { sides.push(e.side); caps.push(e.cap); };
+      const zin0 = -ZW + WT, zin1 = ZW - WT;
+      addE(PP.extrudeXY(scene, "lip", lipPoly, zin0, zin1, cw, cutMat));
+      addE(PP.extrudeXY(scene, "back", backPoly, zin0, zin1, cw, cutMat));
+      addE(PP.extrudeXY(scene, "floor", floorPoly, zin0, zin1, cw, cutMat));
+      addE(PP.extrudeXY(scene, "roofA", roofPoly(0.1, DXr - 1.85), zin0, zin1, cw, cutMat));
+      addE(PP.extrudeXY(scene, "roofB", roofPoly(DXr + 1.85, CX - 0.6), zin0, zin1, cw, cutMat));
+      addE(PP.extrudeXY(scene, "roofC", roofPoly(DXr - 1.85, DXr + 1.85), 1.85, zin1, cw, cutMat));
+      addE(PP.extrudeXY(scene, "roofD", roofPoly(DXr - 1.85, DXr + 1.85), zin0, -1.85, cw, cutMat));
+      const farSide = PP.extrudeXY(scene, "sideFar", sidePoly, ZW - WT, ZW, cw, cw); sides.push(farSide.side, farSide.cap);
+      const walls = B.Mesh.MergeMeshes(sides, true, true); walls.material = cw;
+      const wallCaps = B.Mesh.MergeMeshes(caps, true, true); wallCaps.material = cutMat;
+      const nearSide = PP.extrudeXY(scene, "sideNear", sidePoly, -ZW, -ZW + WT, cw, cw);
+      const near = B.Mesh.MergeMeshes([nearSide.side, nearSide.cap], true, true); near.material = cw; near.isVisible = false;
       ctx.shells.push({ shell: walls, cut: near, fullMat: cw });
-      PP.info(walls, "공기실 (챔버)", "바다 쪽 아래가 뚫린 콘크리트 방. 파도가 밀려오면 안쪽 수면이 올라가 공기를 덕트로 밀어내고, 파도가 빠지면 수면이 내려가 공기를 빨아들인다. 가까운 옆벽을 잘라 내어 안을 보이게 했다.");
-      const inner = PP.makeWater(ctx, { x0: 0.6, x1: 9.4, z0: -5.4, z1: 5.4, nx: 50, nz: 60, deep: "#0a3d5f", shallow: "#1f8fae", alpha: 0.92, crestFoam: 0.35 });
-      PP.makeWaterSkirt(ctx, inner, { p0: [0.6, -5.4], p1: [9.4, -5.4], bottom: BOT, n: 70 });
+      PP.info(walls, "공기실 (케이슨)", "바다 쪽 아래가 뚫린 철근 콘크리트 방. 앞의 커튼벽이 바다 쪽으로 기울어 파도를 안으로 이끈다. 파도가 밀려오면 안쪽 수면이 올라가 공기를 덕트로 밀어내고, 파도가 빠지면 수면이 내려가 공기를 빨아들인다. 가까운 옆벽을 잘라 안을 보이게 했다.");
+      PP.info(wallCaps, "공기실 단면", "잘라 낸 콘크리트 면. 앞 커튼벽 · 지붕 · 뒷벽 · 경사진 바닥이 하나로 이어진 상자(케이슨)이다. 지붕은 공기 압력을 견디도록 두껍다.");
+      // 지붕 위 난간 · 앞쪽 파도막이
+      const para = B.MeshBuilder.CreateBox("parapet", { width: 0.4, height: 1.4, depth: 2 * ZW }, scene);
+      para.position.set(-1.5, ROOF + RT + 0.7, 0); para.material = cw;
+      PP.info(para, "파도막이 벽", "폭풍 때 지붕 위로 넘치는 파도를 막는 낮은 벽.");
+      const railP = [];
+      for (const z of [-ZW + 0.2, ZW - 0.2]) { const r = B.MeshBuilder.CreateBox("rl", { width: CX + 1.4, height: 0.06, depth: 0.06 }, scene); r.position.set(CX / 2 - 0.6, ROOF + RT + 1.1, z); railP.push(r);
+        for (let x = -1.2; x <= CX; x += 1.5) { const p = B.MeshBuilder.CreateBox("rp", { width: 0.06, height: 1.1, depth: 0.06 }, scene); p.position.set(x, ROOF + RT + 0.55, z); railP.push(p); } }
+      const rails = B.Mesh.MergeMeshes(railP, true); rails.material = M.mat("railYellow", { color: "#e8b21c", metal: true }); rails.isPickable = false;
+      // 절벽에서 지붕으로 건너는 다리
+      const bridge = B.MeshBuilder.CreateBox("bridge", { width: 5, height: 0.35, depth: 2.2 }, scene);
+      bridge.position.set(CX + 2.2, ROOF + RT + 0.1, -3.2); bridge.rotation.z = -0.05; bridge.material = M.mat("bridgeMat", { color: "#8f979e", metal: true });
+      PP.info(bridge, "점검 다리", "육지에서 공기실 지붕의 기계실로 건너가는 다리.");
+
+      const inner = PP.makeWater(ctx, { x0: 0.0, x1: CX - 0.62, z0: zin0, z1: zin1, nx: 50, nz: 60, deep: "#0a3d5f", shallow: "#1f8fae", alpha: 0.92, crestFoam: 0.35 });
+      PP.makeWaterSkirt(ctx, inner, { p0: [0.0, zin0 + 0.01], p1: [CX - 0.62, zin0 + 0.01], bottom: BOT, n: 70 });
       PP.info(inner.mesh, "물기둥 (내부 수면)", "파도를 따라 오르내리는 공기실 안의 물. 피스톤처럼 위쪽 공기를 밀었다 당겼다 한다.");
       inner.mesh.isPickable = true;
 
-      /* 덕트, 웰스 터빈, 발전기 */
-      const DX = 5;
-      const duct = PP.makeShell(ctx, "duct", { profile: [[5.6, 1.7], [12.6, 1.7]], thickness: 0.1, gap: PP.GAP_V, mat: M.mat("ductMat", { color: "#6f8fa8", metal: true, double: true }) });
+      /* ── 기계실 (지붕 위 건물) ── */
+      const HB = ROOF + RT, HT = HB + 9.5;     // 기계실 바닥·지붕
+      const hx0 = 0.6, hx1 = CX - 0.6, hz = 4.4;
+      const panelTex = new B.DynamicTexture("housePanel", { width: 512, height: 256 }, scene, true);
+      { const g = panelTex.getContext(); g.fillStyle = "#dde3e8"; g.fillRect(0, 0, 512, 256);
+        g.strokeStyle = "#b6c0c9"; g.lineWidth = 2; for (let x = 0; x < 512; x += 16) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 256); g.stroke(); }
+        g.fillStyle = "#466b8c"; for (let i = 0; i < 4; i++) g.fillRect(40 + i * 120, 60, 70, 46);
+        g.fillStyle = "#2f6fa8"; g.fillRect(0, 230, 512, 26); panelTex.update(); }
+      const houseMat = M.mat("houseMat", { color: "#ffffff", spec: 0.25, double: true }); houseMat.diffuseTexture = panelTex;
+      const hParts = [];
+      const hb = (w, h, d, x, y, z) => { const b = B.MeshBuilder.CreateBox("hw", { width: w, height: h, depth: d }, scene); b.position.set(x, y, z); hParts.push(b); };
+      hb(0.25, HT - HB, 2 * hz, hx0, (HB + HT) / 2, 0);      // 바다 쪽 벽
+      hb(0.25, HT - HB, 2 * hz, hx1, (HB + HT) / 2, 0);      // 육지 쪽 벽
+      hb(hx1 - hx0, HT - HB, 0.25, (hx0 + hx1) / 2, (HB + HT) / 2, hz);  // 먼 벽
+      const house = B.Mesh.MergeMeshes(hParts, true); house.material = houseMat;
+      const hRoofM = M.mat("hRoof", { color: "#4c6b85", spec: 0.3, double: true });
+      const hRoof = B.MeshBuilder.CreateBox("houseRoof", { width: hx1 - hx0 + 0.8, height: 0.35, depth: 2 * hz + 0.8 }, scene);
+      hRoof.position.set((hx0 + hx1) / 2, HT + 0.17, 0); hRoof.material = hRoofM;
+      const hNear = B.MeshBuilder.CreateBox("houseNear", { width: hx1 - hx0, height: HT - HB, depth: 0.25 }, scene);
+      hNear.position.set((hx0 + hx1) / 2, (HB + HT) / 2, -hz); hNear.material = houseMat; hNear.isVisible = false;
+      ctx.shells.push({ shell: house, cut: hNear, fullMat: houseMat });
+      PP.info(house, "기계실", "웰스 터빈과 발전기, 제어반이 들어 있는 건물. 바닷물과 소음으로부터 기계를 보호한다. 앞벽을 잘라 안을 보이게 했다.");
+      const cab = B.MeshBuilder.CreateBox("cabinet", { width: 0.8, height: 2.2, depth: 2.4 }, scene);
+      cab.position.set(hx1 - 0.7, HB + 1.1, 2.6); cab.material = M.mat("cabMat", { color: "#d5d9de", spec: 0.3 });
+      PP.info(cab, "제어반 · 전력 변환기", "파도에 따라 들쭉날쭉한 발전기 출력을 고른 60 Hz 교류로 바꾸고, 터빈 회전수를 알맞게 조절한다.");
+      const ibeam = B.MeshBuilder.CreateBox("craneBeam", { width: hx1 - hx0 - 0.4, height: 0.4, depth: 0.25 }, scene);
+      ibeam.position.set((hx0 + hx1) / 2, HT - 0.5, 0); ibeam.material = M.mat("craneYellow", { color: "#e8b21c", metal: true });
+      PP.info(ibeam, "천장 크레인 보", "정비할 때 발전기와 터빈을 들어 올리는 레일.");
+
+      /* ── 덕트 · 차단 밸브 · 웰스 터빈 · 발전기 · 배기 소음기 ── */
+      const DX = DXr;
+      const ductMat = M.mat("ductMat", { color: "#6f8fa8", metal: true, double: true });
+      const duct = PP.makeShell(ctx, "duct", { profile: [[ROOF - 0.2, 2.3], [ROOF + 0.4, 1.75], [ROOF + 1.2, 1.7], [HB + 4.8, 1.7], [HB + 5.6, 2.2], [HB + 6.2, 2.2]], thickness: 0.1, gap: PP.GAP_V, mat: ductMat, tess: 64 });
       duct.node.rotation.z = Math.PI / 2; duct.node.position.set(DX, 0, 0);
-      PP.info(duct.node, "공기 덕트", "공기실의 공기가 드나드는 굵은 관. 좁은 관을 지나며 공기가 빨라진다. 앞을 잘라 내어 안의 터빈이 보인다.");
+      PP.info(duct.node, "공기 덕트", "공기실의 공기가 드나드는 굵은 관. 아래 입구를 나팔처럼 넓혀 공기가 매끄럽게 들어가게 했다. 앞을 잘라 안의 터빈이 보인다.");
+      for (const fy of [HB + 0.2, HB + 3.6]) { const fl = B.MeshBuilder.CreateTorus("ductFlange", { diameter: 3.55, thickness: 0.18, tessellation: 48 }, scene); fl.position.set(DX, fy, 0); fl.material = M.steel; }
+      // 차단 밸브 (나비 밸브)
+      const valve = new B.TransformNode("valve", scene); valve.position.set(DX, HB + 0.9, 0);
+      const vdisc = B.MeshBuilder.CreateCylinder("valveDisc", { height: 0.08, diameter: 3.2, tessellation: 40 }, scene);
+      vdisc.rotation.z = Math.PI / 2; vdisc.material = M.mat("valveMat", { color: "#c0392b", metal: true }); vdisc.parent = valve;
+      const vspin = B.MeshBuilder.CreateCylinder("valveSpindle", { height: 3.8, diameter: 0.12 }, scene);
+      vspin.rotation.x = Math.PI / 2; vspin.material = M.steel; vspin.parent = valve;
+      valve.rotation.x = 0;
+      PP.info(vdisc, "차단 밸브 (나비 밸브)", "폭풍 때나 정비할 때 덕트를 막아 터빈을 보호하는 원판 밸브. 평소에는 세워 두어(열림) 공기가 지나간다.");
+      // 웰스 터빈: 대칭 날개꼴(NACA0015) 8 장
       const wells = new B.TransformNode("wells", scene);
-      wells.position.set(DX, 8.6, 0);
-      const hub = B.MeshBuilder.CreateCylinder("whub", { height: 0.9, diameter: 1.1, tessellation: 24 }, scene);
+      wells.position.set(DX, HB + 2.6, 0);
+      const hub = B.MeshBuilder.CreateCylinder("whub", { height: 0.7, diameter: 1.1, tessellation: 32 }, scene);
       hub.material = M.darkSteel; hub.parent = wells;
-      const bladeMat = M.mat("wellsBlade", { color: "#e9b44c", metal: true });
+      for (const sy of [-1, 1]) { const nc = B.MeshBuilder.CreateCylinder("wnose", { height: 0.7, diameterTop: sy > 0 ? 0.2 : 1.1, diameterBottom: sy > 0 ? 1.1 : 0.2, tessellation: 32 }, scene); nc.position.y = sy * 0.7; nc.material = M.darkSteel; nc.parent = wells; }
+      const bladeMat = M.mat("wellsBlade", { color: "#e9b44c", metal: true, double: true });
+      const wPaths = [];
+      for (let i = 0; i <= 8; i++) {
+        const r = lerp(0.52, 1.62, i / 8), chord = 0.62, tr = 0.15, loop = [];
+        for (let k = 0; k < 28; k++) {
+          const u = k / 28, up = u < 0.5, beta = up ? TAU * u : TAU * (u - 0.5);
+          const xx = up ? (1 + Math.cos(beta)) / 2 : (1 - Math.cos(beta)) / 2;
+          const yt = 5 * tr * (0.2969 * Math.sqrt(xx) - 0.126 * xx - 0.3516 * xx * xx + 0.2843 * xx ** 3 - 0.1036 * xx ** 4);
+          const tg = (0.35 - xx) * chord, ax = (up ? yt : -yt) * chord;
+          const f = tg / r;
+          loop.push(V3(r * Math.cos(f), ax, r * Math.sin(f)));
+        }
+        wPaths.push(loop);
+      }
       for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * TAU;
-        const bl = B.MeshBuilder.CreateCylinder("wb", { height: 1.05, diameter: 0.7, tessellation: 16 }, scene);
-        bl.scaling.set(1, 1, 0.2);
-        bl.bakeCurrentTransformIntoVertices();
-        // 회전면과 나란한 대칭 날개: 길이는 반지름 방향, 시위는 회전 방향, 두께는 축 방향
-        bl.rotation.set(Math.PI / 2, 0, 0);
-        bl.bakeCurrentTransformIntoVertices();
-        bl.rotation.y = Math.PI / 2; bl.bakeCurrentTransformIntoVertices();
-        bl.position.set(1.1 * Math.cos(a), 0, 1.1 * Math.sin(a)); bl.rotation.y = -a;
-        bl.material = bladeMat; bl.parent = wells;
-        PP.info(bl, "웰스 터빈 날개", "좌우 대칭인 날개꼴이 회전면과 나란히 붙어 있다. 공기가 아래에서 오든 위에서 오든 날개에 생기는 힘의 회전 방향 성분이 같아서, 터빈은 늘 같은 방향으로 돈다.");
+        const bl = B.MeshBuilder.CreateRibbon("wellsBlade", { pathArray: wPaths, closePath: true, sideOrientation: B.Mesh.DOUBLESIDE }, scene);
+        bl.rotation.y = (k / 8) * TAU; bl.material = bladeMat; bl.parent = wells;
+        PP.info(bl, "웰스 터빈 날개", "좌우(위아래) 대칭인 날개꼴(NACA0015)이 회전면과 나란히 붙어 있다. 공기가 아래에서 오든 위에서 오든 날개에 생기는 양력의 회전 방향 성분이 같아서, 터빈은 늘 같은 방향으로 돈다.");
       }
       PP.info(hub, "웰스 터빈", "1976년 앨런 웰스가 고안한, 양방향 공기 흐름에서 한 방향으로만 도는 터빈.");
+      // 발전기 (덕트 위, 같은 축)
       const gnode = new B.TransformNode("gnode", scene);
-      gnode.position.set(DX, 14.6, 0); gnode.rotation.z = Math.PI / 2;
-      const gen = PP.makeGenerator(ctx, { parent: gnode, length: 3, radius: 1.55, poles: 4, gap: PP.GAP_V, shaftLen: 7.4, shaftShift: -2.3, turns: 2 });
-      for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-        const leg = B.MeshBuilder.CreateCylinder("gleg", { height: 7.6, diameter: 0.22 }, scene);
-        leg.position.set(DX + sx * 1.9, 9.4, sz * 1.9); leg.material = M.steel;
-      }
-      const plate = B.MeshBuilder.CreateBox("gplate", { width: 4.2, height: 0.25, depth: 4.2 }, scene);
-      plate.position.set(DX, 13.0, 0); plate.material = M.darkSteel;
+      gnode.position.set(DX, HB + 7.6, 0); gnode.rotation.z = Math.PI / 2;
+      const gen = PP.makeGenerator(ctx, { parent: gnode, length: 2.8, radius: 1.45, poles: 4, gap: PP.GAP_V, shaftLen: 6.4, shaftShift: -2.6, turns: 2 });
+      const gframe = [];
+      for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const leg = B.MeshBuilder.CreateBox("gleg", { width: 0.22, height: 1.6, depth: 0.22 }, scene); leg.position.set(DX + sx * 1.6, HB + 6.15, sz * 1.6); gframe.push(leg); }
+      const gplate = B.MeshBuilder.CreateBox("gplate", { width: 3.8, height: 0.22, depth: 3.8 }, scene); gplate.position.set(DX, HB + 6.25, 0); gframe.push(gplate);
+      const gf = B.Mesh.MergeMeshes(gframe, true); gf.material = M.darkSteel;
+      // 배기 소음기 (덕트 꼭대기 → 육지 쪽 벽 밖)
+      const silencer = PP.makeShell(ctx, "silencer", { profile: [[DX + 1.4, 1.0], [hx1 + 0.3, 1.0], [hx1 + 0.5, 1.25], [hx1 + 2.6, 1.25]], thickness: 0.08, gap: PP.GAP_H, mat: M.mat("silMat", { color: "#9aa6b0", metal: true, double: true }) });
+      silencer.node.position.set(0, HB + 5.9, 0);
+      const louver = B.MeshBuilder.CreateBox("louver", { width: 0.06, height: 2.3, depth: 0.12 }, scene); louver.material = M.darkSteel;
+      for (let k = 0; k < 9; k++) louver.thinInstanceAdd(B.Matrix.RotationX(0.6).multiply(B.Matrix.Translation(hx1 + 2.6, HB + 5.9, -1.0 + k * 0.25)));
+      PP.info(silencer.node, "배기 소음기", "덕트를 오가는 공기가 바깥으로 나가고 들어오는 통로. 큰 공기 소리를 줄이는 소음기와 비를 막는 루버(비늘창)가 달려 있다.");
 
-      /* 공기 알갱이 */
-      const airPath = [V3(DX, 1.2, 0), V3(DX, 5.6, 0), V3(DX, 12.4, 0), V3(DX, 12.85, -3.2)];
-      const air = new PP.Flow(ctx, { path: airPath, count: 150, size: 0.16, color: "#e8fbff", spread: 1.2, speed: 1 });
-      const air2 = new PP.Flow(ctx, { path: [V3(DX, 12.4, 0), V3(DX, 12.85, 3.2)], count: 30, size: 0.16, color: "#e8fbff", spread: 0.5, speed: 1 });
+      /* ── 육지 쪽 변전 설비 · 전선 ── */
+      const sub = B.MeshBuilder.CreateBox("substation", { width: 4, height: 3, depth: 3.4 }, scene);
+      sub.position.set(CX + 10, cliffH(CX + 10, 6) + 1.5, 6); sub.material = M.mat("subMat", { color: "#6f8a6a", spec: 0.25 });
+      PP.info(sub, "변압기", "발전기에서 나온 전기의 전압을 높여 육지의 전력망으로 보낸다.");
+      PP.makePipe(ctx, "cable", [V3(hx1 - 0.7, HB + 2.4, 2.6), V3(hx1 + 0.4, HB + 2.4, 2.6), V3(CX + 2, HB + 0.3, 4.6), V3(CX + 8, cliffH(CX + 8, 6) + 0.4, 6)], 0.09, M.mat("cableMat", { color: "#222222", spec: 0.3 }), 0.8);
+
+      /* 공기 알갱이: 공기실 → 덕트 → 소음기 → 밖 */
+      const airPath = [V3(DX, 0.6, 0), V3(DX, ROOF, 0), V3(DX, HB + 5.2, 0), V3(DX + 1.2, HB + 5.9, 0), V3(hx1 + 2.8, HB + 5.9, 0), V3(hx1 + 5, HB + 6.5, 0)];
+      const air = new PP.Flow(ctx, { path: PP.roundPath(airPath, 1.0), count: 220, size: 0.15, color: "#e8fbff", spread: 0.9, speed: 1 });
+      const air2 = { update() {}, density: 1 };
 
       ctx.label("파도의 진행 방향 →", V3(-30, 3.2, -10));
-      ctx.label("공기실", V3(5, 6.3, -6), { cls: "big" });
-      const lvlTag = ctx.label("물기둥", V3(5, 0, -5.4), { cls: "cool" });
-      const airTag = ctx.label("공기", V3(DX - 2.4, 10.5, -1.7), { cls: "val" });
-      ctx.label("웰스 터빈", V3(DX + 2.3, 8.6, -1.4));
-      ctx.label("발전기", V3(DX, 16.9, 0), { cls: "big" });
-      ctx.label("덕트", V3(DX - 2, 6.6, -1));
+      ctx.label("공기실 (케이슨)", V3(4.5, 1.5, -ZW), { cls: "big" });
+      const lvlTag = ctx.label("물기둥", V3(4, 0, -ZW + 0.7), { cls: "cool" });
+      const airTag = ctx.label("공기", V3(DX - 2.4, HB + 4.2, -1.7), { cls: "val" });
+      ctx.label("웰스 터빈", V3(DX + 2.0, HB + 2.6, -1.2));
+      ctx.label("발전기", V3(DX, HB + 9.0, -0.8), { cls: "big" });
+      ctx.label("덕트", V3(DX - 2.2, HB - 0.6, -1));
+      ctx.label("차단 밸브", V3(DX + 1.7, HB + 0.9, -1.4));
+      ctx.label("기계실", V3((hx0 + hx1) / 2, HT + 0.6, -hz), { cls: "big" });
+      ctx.label("배기 소음기", V3(hx1 + 1.8, HB + 7.2, 0));
+      ctx.label("테트라포드", V3(1, 2.5, Z0 + 4));
+      ctx.label("앞 커튼벽", V3(-1.0, -1.8, -ZW + 0.4));
 
       const s = { t: 0, omega: 60, theta: 0, lvl: 0, v: 0, P: 0, hist: [] };
       const g = 9.81;
@@ -155,8 +307,8 @@
         inner.level = s.lvl;
         inner.update(dt);
         // 물보라: 벽 앞 수면이 빠르게 올라올 때
-        const hw = sea.heightAt(-0.3, 0), hwp = sea.heightAt(-0.3, 0, sea.t - 0.05), rise = (hw - hwp) / 0.05;
-        const hc = sea.heightAt(9.6, 18), hcp = sea.heightAt(9.6, 18, sea.t - 0.05), riseC = (hc - hcp) / 0.05;
+        const hw = sea.heightAt(-1.3, 0), hwp = sea.heightAt(-1.3, 0, sea.t - 0.05), rise = (hw - hwp) / 0.05;
+        const hc = sea.heightAt(-2, 18), hcp = sea.heightAt(-2, 18, sea.t - 0.05), riseC = (hc - hcp) / 0.05;
         sprayC.emitter.y = hw + 0.1; sprayC.emitRate = Math.max(0, rise - 0.3) * 160 * H;
         sprayL.emitter.y = sprayR.emitter.y = hc + 0.1; sprayL.emitRate = sprayR.emitRate = Math.max(0, riseC - 0.4) * 110 * H;
         sprayC.minEmitPower = sprayL.minEmitPower = sprayR.minEmitPower = 0.5 + 0.35 * H;
@@ -189,9 +341,10 @@
         graphNote: "파랑: 공기실 수면, 흰색: 덕트 속 공기 속도(+ 위, − 아래), 주황: 웰스 터빈 회전수. 공기 방향이 바뀌어도 회전 방향은 그대로이다.",
         cams: {
           all: { label: "전체", target: [-6, 1, 0], alpha: -Math.PI / 2 - 0.55, beta: 1.15, radius: 70 },
-          chamber: { label: "공기실 속", target: [4, 1.5, 0], alpha: -Math.PI / 2 - 0.25, beta: 1.42, radius: 27 },
-          turbine: { label: "웰스 터빈", target: [DX, 9.4, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.0, radius: 10 },
-          gen: { label: "발전기", target: [DX, 14.4, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.05, radius: 9 },
+          chamber: { label: "공기실 속", target: [4, 1.0, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.45, radius: 30 },
+          house: { label: "기계실", target: [DX, 11, 0], alpha: -Math.PI / 2 - 0.35, beta: 1.2, radius: 20 },
+          turbine: { label: "웰스 터빈", target: [DX, 8.6, 0], alpha: -Math.PI / 2 - 0.3, beta: 0.95, radius: 9 },
+          gen: { label: "발전기", target: [DX, 13.6, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.05, radius: 9 },
           side: { label: "옆에서 (파도 단면)", target: [-14, -2, -16], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.04, radius: 44 },
           surface: { label: "수면 가까이", target: [-12, 0.5, 4], alpha: -Math.PI / 2 - 0.9, beta: 1.36, radius: 26 },
         },

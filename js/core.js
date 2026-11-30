@@ -160,6 +160,50 @@
     return api;
   };
 
+  /* 단면(xy 다각형)을 z 로 밀어 입체를 만든다 — 옆면과 양 끝 단면(capMat)을 따로 돌려준다 */
+  function earclip(poly) {
+    const idx = poly.map((_, i) => i), out = [];
+    const area = poly.reduce((a, p, i) => { const q = poly[(i + 1) % poly.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
+    const ccw = area > 0;
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const inside = (p, a, b, c) => { const d1 = cross(a, b, p), d2 = cross(b, c, p), d3 = cross(c, a, p); return ccw ? d1 >= 0 && d2 >= 0 && d3 >= 0 : d1 <= 0 && d2 <= 0 && d3 <= 0; };
+    let guard = 0;
+    while (idx.length > 3 && guard++ < 5000) {
+      let cut = false;
+      for (let i = 0; i < idx.length; i++) {
+        const ia = idx[(i + idx.length - 1) % idx.length], ib = idx[i], ic = idx[(i + 1) % idx.length];
+        const a = poly[ia], b = poly[ib], c = poly[ic];
+        const cr = cross(a, b, c);
+        if (ccw ? cr <= 1e-9 : cr >= -1e-9) continue;
+        if (idx.some((j) => j !== ia && j !== ib && j !== ic && inside(poly[j], a, b, c))) continue;
+        out.push(ia, ib, ic); idx.splice(i, 1); cut = true; break;
+      }
+      if (!cut) break;
+    }
+    if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
+    return out;
+  }
+  function extrude(scene, name, poly, z0, z1, mat, capMat) {
+    const pos = [], ind = [], uv = [], cap = [], ci = [], cuv = [];
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {           // 옆면
+      const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % n], b = pos.length / 3, L = Math.hypot(x1 - x0, y1 - y0);
+      pos.push(x0, y0, z0, x1, y1, z0, x1, y1, z1, x0, y0, z1);
+      uv.push(0, z0, L, z0, L, z1, 0, z1);
+      ind.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    const tri = earclip(poly);
+    for (const [zz, flip] of [[z0, false], [z1, true]]) {  // 양 끝 단면
+      const b = cap.length / 3;
+      for (const [x, y] of poly) { cap.push(x, y, zz); cuv.push(x, y); }
+      for (let k = 0; k < tri.length; k += 3) flip ? ci.push(b + tri[k], b + tri[k + 2], b + tri[k + 1]) : ci.push(b + tri[k], b + tri[k + 1], b + tri[k + 2]);
+    }
+    const mk = (nm, P, I, U, m) => { const me = new B.Mesh(nm, scene), vd = new B.VertexData(); vd.positions = P; vd.indices = I; vd.uvs = U; const nr = []; B.VertexData.ComputeNormals(P, I, nr); vd.normals = nr; vd.applyToMesh(me); me.material = m; return me; };
+    return { side: mk(name, pos, ind, uv, mat), cap: mk(name + "Cap", cap, ci, cuv, capMat || mat) };
+  }
+  PP.extrudeXY = extrude;
+  PP.earclip = earclip;
+
   /* ───────── 관 (모서리 둥글게) ───────── */
   PP.roundPath = function (pts, rad = 1, n = 6) {
     if (pts.length < 3) return pts.slice();
