@@ -30,7 +30,7 @@
   }
 
   PP.plants.push({
-    id: "solar", name: "태양광 발전 (태양 전지)", short: "태양광", icon: "☀", generator: false,
+    id: "solar", name: "태양광 발전 (태양 전지)", short: "태양광", icon: "☀", generator: false, ssao: true,
     sub: "회전하는 발전기 없이, 반도체(p-n 접합)가 빛 에너지를 바로 전기 에너지로 바꾼다",
     chain: ["빛 에너지 (광자)", "전자-양공 쌍 생성", "내부 전기장이 분리", "전기 에너지 (직류)"],
     controls: [
@@ -60,48 +60,141 @@
     <p class="note">그래서 실리콘 태양 전지의 효율은 이론적으로도 약 33 % 를 넘기 어렵고, 실제 상용 모듈은 약 20 ~ 23 % 이다. 셀 하나의 전압이 작아 수십 개를 직렬로 이어 모듈을 만들고, 나오는 직류는 인버터로 교류로 바꾸어 보낸다. 표면의 파란 반사 방지막은 빛이 반사되어 빠져나가는 것을 줄인다.</p>`,
     build(ctx) {
       const { scene, M } = ctx;
-      PP.makeGround(ctx, { radius: 220 });
+      // 풀밭 + 자갈길
+      const grass = new B.DynamicTexture("sGrass", 512, scene, true);
+      { const g = grass.getContext(); g.fillStyle = "#8aa56f"; g.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 9000; i++) { const v = Math.random(); g.fillStyle = `rgba(${95 + v * 60},${125 + v * 60},${62 + v * 30},.35)`; g.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 3, 2 + Math.random() * 3); }
+        grass.update(); }
+      grass.uScale = grass.vScale = 36;
+      const gmat = M.mat("sGrassMat", { color: "#ffffff", spec: 0.03 }); gmat.diffuseTexture = grass;
+      PP.makeGround(ctx, { radius: 260, mat: gmat });
+      const gravel = new B.DynamicTexture("gravel", 256, scene, true);
+      { const g = gravel.getContext(); g.fillStyle = "#b9b2a4"; g.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 5000; i++) { const v = 130 + Math.random() * 90; g.fillStyle = `rgb(${v},${v * 0.96},${v * 0.9})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); } gravel.update(); }
+      gravel.uScale = 4; gravel.vScale = 30;
+      const gvm = M.mat("gravelMat", { color: "#ffffff", spec: 0.02 }); gvm.diffuseTexture = gravel;
       ctx.hemi.intensity = 0.7;
-      /* 태양 */
-      const sunMesh = B.MeshBuilder.CreateSphere("sunBall", { diameter: 14, segments: 24 }, scene);
+      /* 태양 + 빛무리 */
+      const sunMesh = B.MeshBuilder.CreateSphere("sunBall", { diameter: 12, segments: 24 }, scene);
       const sm = M.mat("sunMat", { color: "#fff3b0", unlit: true }); sunMesh.material = sm; sunMesh.isPickable = false; sunMesh.metadata = { noShadow: true };
+      const haloTex = new B.DynamicTexture("halo", 256, scene, true);
+      { const g = haloTex.getContext(); const gr = g.createRadialGradient(128, 128, 10, 128, 128, 128);
+        gr.addColorStop(0, "rgba(255,250,220,1)"); gr.addColorStop(0.25, "rgba(255,236,170,.55)"); gr.addColorStop(1, "rgba(255,220,150,0)");
+        g.fillStyle = gr; g.fillRect(0, 0, 256, 256); haloTex.hasAlpha = true; haloTex.update(); }
+      const halo = B.MeshBuilder.CreatePlane("halo", { size: 60 }, scene);
+      const hm = new B.StandardMaterial("haloMat", scene);
+      hm.diffuseTexture = haloTex; hm.opacityTexture = haloTex; hm.emissiveColor = new B.Color3(1, 0.95, 0.8); hm.disableLighting = true; hm.alphaMode = B.Engine.ALPHA_ADD;
+      halo.material = hm; halo.billboardMode = B.Mesh.BILLBOARDMODE_ALL; halo.isPickable = false; halo.metadata = { noShadow: true };
       const sunDir = new B.Vector3();
-      const setSun = (e) => { const a = (e * Math.PI) / 180; sunDir.set(-Math.cos(a), Math.sin(a), -0.18).normalize(); sunMesh.position.copyFrom(sunDir.scale(95)); ctx.sun.direction = sunDir.scale(-1); ctx.sun.position = sunDir.scale(140); };
+      const setSun = (e) => { const a = (e * Math.PI) / 180; sunDir.set(-Math.cos(a), Math.sin(a), -0.18).normalize(); sunMesh.position.copyFrom(sunDir.scale(95)); halo.position.copyFrom(sunDir.scale(97)); ctx.sun.direction = sunDir.scale(-1); ctx.sun.position = sunDir.scale(140); };
 
-      /* 태양광 패널 */
-      const tex = new B.DynamicTexture("cells", { width: 512, height: 320 }, scene, true);
+      /* 태양광 모듈: 단결정 셀 6 × 10, 모서리 깎인 셀, 버스바·핑거, 흰 뒷판 틈 */
+      const tex = new B.DynamicTexture("cells", { width: 1024, height: 640 }, scene, true);
       {
-        const g = tex.getContext();
-        g.fillStyle = "#0b1d3f"; g.fillRect(0, 0, 512, 320);
+        const g = tex.getContext(), W = 1024, Hh = 640, cw = (W - 16) / 10, ch = (Hh - 16) / 6;
+        g.fillStyle = "#e8ecef"; g.fillRect(0, 0, W, Hh);
         for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) {
-          const x = 6 + i * 50.6, y = 6 + j * 51.4;
-          g.fillStyle = "#16346e"; g.fillRect(x, y, 46, 47);
-          g.fillStyle = "rgba(200,210,230,.85)";
-          g.fillRect(x + 14, y, 2, 47); g.fillRect(x + 30, y, 2, 47);
-          g.fillStyle = "rgba(160,175,200,.45)"; for (let k = 4; k < 47; k += 5) g.fillRect(x, y + k, 46, 0.7);
+          const x = 8 + i * cw + 2, y = 8 + j * ch + 2, w = cw - 4, h = ch - 4, c = 9;
+          const gr = g.createLinearGradient(x, y, x + w, y + h); gr.addColorStop(0, "#14284f"); gr.addColorStop(0.5, "#0d1d3d"); gr.addColorStop(1, "#18305c");
+          g.fillStyle = gr;
+          g.beginPath(); g.moveTo(x + c, y); g.lineTo(x + w - c, y); g.lineTo(x + w, y + c); g.lineTo(x + w, y + h - c); g.lineTo(x + w - c, y + h); g.lineTo(x + c, y + h); g.lineTo(x, y + h - c); g.lineTo(x, y + c); g.closePath(); g.fill();
+          g.fillStyle = "rgba(170,182,200,.35)"; for (let k = 3; k < h; k += 4) g.fillRect(x, y + k, w, 0.8);       // 핑거
+          g.fillStyle = "rgba(220,226,236,.95)"; for (const bx of [0.17, 0.39, 0.61, 0.83]) g.fillRect(x + w * bx - 1.2, y, 2.4, h);  // 버스바 4줄
         }
+        g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 30; g.beginPath(); g.moveTo(-50, 700); g.lineTo(700, -50); g.stroke();
         tex.update();
       }
       const pm = new B.StandardMaterial("panelMat", scene);
-      pm.diffuseTexture = tex; pm.specularColor = new B.Color3(0.9, 0.9, 1); pm.specularPower = 120;
-      const panels = [];
-      for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) {
-        const piv = new B.TransformNode("piv", scene);
-        piv.position.set(-46 + r * 10, 2.2, -14 + c * 6.2);
-        const p = B.MeshBuilder.CreateBox("panel", { width: 5.2, height: 0.12, depth: 5.8, faceUV: [new B.Vector4(0, 0, 0, 0), new B.Vector4(0, 0, 0, 0), new B.Vector4(0, 0, 0, 0), new B.Vector4(0, 0, 0, 0), new B.Vector4(0, 0, 1, 1), new B.Vector4(0, 0, 0, 0)] }, scene);
-        p.material = pm; p.parent = piv;
-        const leg = B.MeshBuilder.CreateCylinder("pleg", { height: 2.2, diameter: 0.18 }, scene);
-        leg.position.set(-46 + r * 10, 1.1, -14 + c * 6.2); leg.material = M.steel;
-        PP.info(p, "태양광 모듈", "태양 전지(셀) 60 ~ 72 개를 직렬로 이은 판. 셀 하나는 약 0.6 V 이므로 이어서 30 ~ 40 V 를 얻는다. 태양 쪽으로 기울여 빛을 수직에 가깝게 받게 한다.");
-        panels.push(piv);
+      pm.diffuseTexture = tex; pm.specularColor = new B.Color3(1, 1, 1); pm.specularPower = 220;
+      pm.emissiveFresnelParameters = new B.FresnelParameters({ leftColor: new B.Color3(0.42, 0.62, 0.8), rightColor: B.Color3.Black(), bias: 0.05, power: 3 });
+      const frameMat = M.mat("frameMat", { color: "#c4cad1", metal: true });
+      const backMat = M.mat("backMat", { color: "#e9ecef", spec: 0.2 });
+      const MW = 1.1, MH = 1.8, GAPM = 0.04, NMOD = 10;          // 모듈 크기(가로·세로), 한 줄 10장, 두 줄(세로 배치)
+      const TL = NMOD * (MW + GAPM), TD = 2 * (MH + GAPM);
+      const tables = [], tubeMat = M.mat("tubeMat", { color: "#9ea7b0", metal: true }), pileMat = M.mat("pileMat", { color: "#8b949c", metal: true });
+      const rowsX = [-58, -48, -38, -28], tablesZ = [-14, -14 + TL + 1.2];
+      for (const rx of rowsX) {
+        const path = B.MeshBuilder.CreateGround("path", { width: 3.4, height: 2 * TL + 6 }, scene);
+        path.position.set(rx + 5, 0.02, (tablesZ[0] + tablesZ[1] + TL) / 2 - TL / 2 + 0.6); path.material = gvm; path.receiveShadows = true; path.isPickable = false; path.metadata = { noShadow: true };
+        for (const tz of tablesZ) {
+          const piv = new B.TransformNode("table", scene);
+          piv.position.set(rx, 2.25, tz + TL / 2);
+          // 회전축(토크 튜브)과 기둥
+          const tube = B.MeshBuilder.CreateCylinder("torqueTube", { height: TL + 0.4, diameter: 0.2, tessellation: 16 }, scene);
+          tube.rotation.x = Math.PI / 2; tube.material = tubeMat; tube.parent = piv;
+          for (let k = 0; k <= 3; k++) {
+            const pz = tz + 0.3 + (k * (TL - 0.6)) / 3;
+            const pile = B.MeshBuilder.CreateBox("pile", { width: 0.16, height: 2.25, depth: 0.12 }, scene);
+            pile.position.set(rx, 1.12, pz); pile.material = pileMat;
+            const brg = B.MeshBuilder.CreateBox("trackerBearing", { width: 0.42, height: 0.36, depth: 0.22 }, scene);
+            brg.position.set(rx, 2.22, pz); brg.material = M.darkSteel;
+          }
+          // 가로 받침(퍼린)
+          for (const dx of [-MH * 0.55, MH * 0.55]) {
+            const pur = B.MeshBuilder.CreateBox("purlin", { width: 0.1, height: 0.1, depth: TL }, scene);
+            pur.position.set(dx, 0.16, 0); pur.material = tubeMat; pur.parent = piv;
+          }
+          // 모듈: 유리면(위) + 알루미늄 틀 + 흰 뒷판 — thin instance
+          const glass = B.MeshBuilder.CreateBox("module", { width: MH, height: 0.05, depth: MW, faceUV: [0, 0, 0, 0, 1, 0].map((f) => (f ? new B.Vector4(0, 0, 1, 1) : new B.Vector4(0, 0, 0.01, 0.01))) }, scene);
+          glass.material = pm; glass.parent = piv; glass.position.y = 0.27;
+          const frame = B.MeshBuilder.CreateBox("frameBar", { width: MH + 0.04, height: 0.07, depth: 0.04 }, scene);
+          frame.material = frameMat; frame.parent = piv; frame.position.y = 0.27;
+          const frameE = B.MeshBuilder.CreateBox("frameEnd", { width: 0.04, height: 0.07, depth: MW }, scene);
+          frameE.material = frameMat; frameE.parent = piv; frameE.position.y = 0.27;
+          const back = B.MeshBuilder.CreateBox("backsheet", { width: MH - 0.02, height: 0.01, depth: MW - 0.02 }, scene);
+          back.material = backMat; back.parent = piv; back.position.y = 0.235;
+          const jb = B.MeshBuilder.CreateBox("jbox", { width: 0.18, height: 0.05, depth: 0.12 }, scene);
+          jb.material = M.mat("jbMat", { color: "#1c1f22", spec: 0.3 }); jb.parent = piv; jb.position.y = 0.2;
+          for (let row = 0; row < 2; row++) for (let i = 0; i < NMOD; i++) {
+            const cx = (row - 0.5) * (MH + GAPM), cz = -TL / 2 + (i + 0.5) * (MW + GAPM);
+            glass.thinInstanceAdd(B.Matrix.Translation(cx, 0, cz));
+            back.thinInstanceAdd(B.Matrix.Translation(cx, 0, cz));
+            jb.thinInstanceAdd(B.Matrix.Translation(cx + 0.3, 0, cz));
+            for (const dz of [-MW / 2, MW / 2]) frame.thinInstanceAdd(B.Matrix.Translation(cx, 0, cz + dz));
+            for (const dx of [-MH / 2, MH / 2]) frameE.thinInstanceAdd(B.Matrix.Translation(cx + dx, 0, cz));
+          }
+          PP.info(glass, "태양광 모듈", "단결정 실리콘 셀 60장을 직렬로 이은 판(약 1 m × 1.7 m, 400 W 안팎). 셀 하나는 약 0.6 V 이므로 이어서 30 ~ 40 V 를 얻는다. 위는 강화 유리, 테두리는 알루미늄, 뒤는 흰 뒷판과 접속함. 셀 위의 은색 줄(버스바·핑거)이 전자를 모은다.");
+          PP.info(tube, "태양 추적 장치 (토크 튜브)", "모듈 줄 전체를 한 축으로 돌려 태양 쪽으로 기울인다. 빛이 모듈에 수직으로 들어올수록 같은 넓이에 많은 빛을 받는다(패널 기울기 막대).");
+          tables.push(piv);
+        }
       }
-      const inv = B.MeshBuilder.CreateBox("inverter", { width: 2, height: 2.6, depth: 1.4 }, scene);
-      inv.position.set(-24, 1.3, -18); inv.material = M.mat("invMat", { color: "#d8dde2", spec: 0.3 });
-      PP.info(inv, "인버터", "태양 전지가 만든 직류를 가정과 전력망에서 쓰는 60 Hz 교류로 바꾼다.");
-      ctx.label("태양광 모듈", V3(-36, 6.5, -14));
-      ctx.label("인버터 (직류 → 교류)", V3(-24, 3.4, -18));
+      const panels = tables;
+      // 케이블 트레이, 접속반, 인버터 실, 변압기, 울타리
+      const tray = B.MeshBuilder.CreateBox("tray", { width: 34, height: 0.2, depth: 0.5 }, scene);
+      tray.position.set(-43, 0.3, tablesZ[0] - 2.2); tray.material = M.mat("trayMat", { color: "#8f979e", metal: true });
+      const comb = B.MeshBuilder.CreateBox("combiner", { width: 0.8, height: 1.0, depth: 0.4 }, scene);
+      comb.position.set(-28, 0.9, tablesZ[0] - 2.4); comb.material = M.mat("combMat", { color: "#d6dade", spec: 0.3 });
+      PP.info(comb, "접속반", "여러 줄(스트링)의 모듈 전선을 모아 인버터로 보낸다.");
+      const invTex = new B.DynamicTexture("invTex", { width: 512, height: 256 }, scene, true);
+      { const g = invTex.getContext(); g.fillStyle = "#dfe4e8"; g.fillRect(0, 0, 512, 256);
+        g.strokeStyle = "#aab3bb"; g.lineWidth = 3; for (let x = 20; x < 512; x += 28) { g.beginPath(); g.moveTo(x, 10); g.lineTo(x, 246); g.stroke(); }
+        g.fillStyle = "#7b8794"; for (let i = 0; i < 3; i++) g.fillRect(60 + i * 150, 70, 90, 150);
+        g.fillStyle = "#1f6fb2"; g.font = "bold 30px sans-serif"; g.fillText("INVERTER", 170, 50); invTex.update(); }
+      const invM = M.mat("invMatT", { color: "#ffffff", spec: 0.25 }); invM.diffuseTexture = invTex;
+      const inv = B.MeshBuilder.CreateBox("inverter", { width: 6, height: 2.8, depth: 2.4 }, scene);
+      inv.position.set(-22, 1.4, -22); inv.material = invM;
+      const xf = B.MeshBuilder.CreateBox("solarTrafo", { width: 2.4, height: 2.2, depth: 2.0 }, scene);
+      xf.position.set(-16.5, 1.1, -22); xf.material = M.mat("trafoMat", { color: "#6f8a6a", spec: 0.25 });
+      for (let i = 0; i < 3; i++) {
+        const bu = B.MeshBuilder.CreateCylinder("bush", { height: 0.8, diameterTop: 0.1, diameterBottom: 0.2 }, scene);
+        bu.position.set(-17.2 + i * 0.7, 2.6, -22); bu.material = M.mat("porcelain", { color: "#7a4a32", spec: 0.6 });
+      }
+      PP.info(inv, "인버터 실", "모듈이 만든 직류를 60 Hz 교류로 바꾸는 인버터가 들어 있는 함. 태양을 따라 출력이 가장 커지는 전압을 계속 찾아 맞춘다(최대 전력점 추종).");
+      PP.info(xf, "변압기", "인버터에서 나온 교류의 전압을 높여 전력망으로 보낸다.");
+      const fenceParts = [];
+      const fx0 = -66, fx1 = -14, fz0 = -26, fz1 = tablesZ[1] + TL + 4;
+      for (const [ax, az, bx, bz] of [[fx0, fz0, fx1, fz0], [fx1, fz0, fx1, fz1], [fx1, fz1, fx0, fz1], [fx0, fz1, fx0, fz0]]) {
+        const len = Math.hypot(bx - ax, bz - az), n = Math.ceil(len / 3);
+        for (let i = 0; i <= n; i++) { const t = i / n; const p = B.MeshBuilder.CreateCylinder("fp", { height: 2, diameter: 0.08, tessellation: 6 }, scene); p.position.set(lerp(ax, bx, t), 1, lerp(az, bz, t)); fenceParts.push(p); }
+        for (const hy of [0.4, 1.9]) { const r = B.MeshBuilder.CreateTube("fr", { path: [V3(ax, hy, az), V3(bx, hy, bz)], radius: 0.03 }, scene); fenceParts.push(r); }
+      }
+      const fence = B.Mesh.MergeMeshes(fenceParts, true); fence.material = M.mat("fenceMat", { color: "#7f8a90", metal: true }); fence.isPickable = false;
+      ctx.label("태양광 모듈 (추적식 받침)", V3(-38, 6.5, tablesZ[0]));
+      ctx.label("인버터 실 (직류 → 교류)", V3(-22, 3.6, -22));
+      ctx.label("변압기", V3(-16.5, 3.4, -22));
 
       /* 확대한 태양 전지 단면 */
+      const fingersXPre = [3, 9, 15];
       const X0 = 0, X1 = 18, Z = 3, y0 = 3;
       const L = { al: [y0, y0 + 0.5], p: [y0 + 0.5, y0 + 6], dep: [y0 + 6, y0 + 6.9], n: [y0 + 6.9, y0 + 7.9], ar: [y0 + 7.9, y0 + 8.1] };
       const layer = (name, [a, b], mat, info) => {
@@ -115,9 +208,22 @@
       layer("dep", L.dep, M.mat("depMat", { color: "#f4f0ff", alpha: 0.32 }), ["공핍층 (p-n 접합)", "p형과 n형의 경계. 움직이는 전하가 없고 고정된 이온만 남아 n → p 방향의 내부 전기장이 있다. 여기서 전자는 위(n 쪽)로, 양공은 아래(p 쪽)로 갈라진다."]);
       layer("nLayer", L.n, M.mat("nMat", { color: "#7fb2ef", alpha: 0.26 }), ["n형 실리콘", "인을 조금 넣은 실리콘. 움직일 수 있는 전자(−)가 많다. 얇게 만들어 빛이 아래까지 들어가게 한다."]);
       layer("ar", L.ar, M.mat("arMat", { color: "#203a9a", alpha: 0.55 }), ["반사 방지막", "질화 규소 얇은 막. 빛이 표면에서 반사되어 빠져나가는 것을 줄인다. 태양 전지가 파랗게 보이는 까닭."]);
-      const stand = B.MeshBuilder.CreateBox("stand", { width: X1 - X0 + 1, height: y0, depth: 2 * Z + 1 }, scene);
-      stand.position.set((X0 + X1) / 2, y0 / 2, 0); stand.material = M.mat("standMat", { color: "#3a4652", spec: 0.2 });
-      const fingersX = [3, 9, 15];
+      const stand = B.MeshBuilder.CreateBox("stand", { width: X1 - X0 + 1, height: y0 - 0.4, depth: 2 * Z + 1 }, scene);
+      stand.position.set((X0 + X1) / 2, (y0 - 0.4) / 2, 0); stand.material = M.mat("standMat", { color: "#2e3a46", spec: 0.3 });
+      const standTop = B.MeshBuilder.CreateBox("standTop", { width: X1 - X0 + 1.4, height: 0.4, depth: 2 * Z + 1.4 }, scene);
+      standTop.position.set((X0 + X1) / 2, y0 - 0.2, 0); standTop.material = M.mat("standTopMat", { color: "#c5ccd3", metal: true });
+      // 표면 피라미드 무늬(텍스처링): 빛을 비스듬히 꺾어 셀 안에 오래 머물게 하고 반사를 줄인다
+      const pyr = B.MeshBuilder.CreateCylinder("pyramid", { height: 0.22, diameterTop: 0, diameterBottom: 0.36, tessellation: 4 }, scene);
+      pyr.rotation.y = Math.PI / 4; pyr.bakeCurrentTransformIntoVertices();
+      pyr.material = M.mat("pyrMat", { color: "#2a4aa8", spec: 0.9, power: 90 });
+      for (let i = 0; i < 70; i++) for (let j = 0; j < 23; j++) {
+        const px = X0 + 0.14 + i * 0.254, pz = -Z + 0.14 + j * 0.25;
+        if (fingersXPre.some((fx) => Math.abs(px - fx) < 0.35)) continue;
+        pyr.thinInstanceAdd(B.Matrix.Scaling(1, 0.7 + 0.6 * Math.random(), 1).multiply(B.Matrix.Translation(px, L.ar[1] + 0.08, pz)));
+      }
+      pyr.isPickable = true;
+      PP.info(pyr, "표면 피라미드 무늬", "실제 셀 표면은 수 마이크로미터 크기의 작은 피라미드로 덮여 있다. 빛이 비스듬히 꺾여 들어가 셀 안을 더 길게 지나므로 더 많이 흡수되고, 반사되는 빛은 옆 피라미드에 다시 들어간다.");
+      const fingersX = fingersXPre;
       const fMat = M.mat("fingerMat", { color: "#e6e9ee", metal: true });
       for (const fx of fingersX) {
         const f = B.MeshBuilder.CreateBox("finger", { width: 0.55, height: 0.45, depth: 2 * Z }, scene);
