@@ -139,6 +139,22 @@
     }
     shell.material = o.mat || ctx.M.casing;
     shell.parent = node;
+    // 단면을 둥근 사각형(초타원)으로: squash = {a: 위아래 배율, b: 옆 배율, n: 모서리 각짐(2 = 원)}
+    if (o.squash) {
+      const { a = 1, b = 1, n = 4 } = o.squash;
+      for (const m of [shell, cut]) {
+        if (!m) continue;
+        const pos = m.getVerticesData(B.VertexBuffer.PositionKind);
+        for (let i = 0; i < pos.length; i += 3) {
+          const y = pos[i + 1], z = pos[i + 2], f = Math.atan2(z, y);
+          const k = Math.pow(Math.pow(Math.abs(Math.cos(f)) / a, n) + Math.pow(Math.abs(Math.sin(f)) / b, n), -1 / n);
+          pos[i + 1] = y * k; pos[i + 2] = z * k;
+        }
+        m.setVerticesData(B.VertexBuffer.PositionKind, pos);
+        const nor = []; B.VertexData.ComputeNormals(pos, m.getIndices(), nor);
+        m.setVerticesData(B.VertexBuffer.NormalKind, nor);
+      }
+    }
     const api = { node, shell, cut, fullMat: o.mat || ctx.M.casing, seeThrough: o.seeThrough };
     if (cut) ctx.shells.push(api);
     return api;

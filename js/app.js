@@ -78,6 +78,16 @@
       base.sg.addShadowCaster(m, false);
       m.receiveShadows = true;
     }
+    // 입체감: 주변광 차폐(SSAO) — 부품이 맞닿은 곳이 은은하게 어두워진다
+    if (plant.ssao) {
+      try {
+        const ssao = new B.SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.6, blurRatio: 0.6 }, [base.cam]);
+        ssao.radius = 1.6; ssao.totalStrength = 1.15; ssao.base = 0.12; ssao.samples = 16; ssao.maxZ = 350; ssao.minZAspect = 0.4; ssao.expensiveBlur = true;
+        ctx.ssao = ssao;
+      } catch (e) { /* 지원하지 않으면 생략 */ }
+      scene.imageProcessingConfiguration.contrast = 1.12;
+      scene.imageProcessingConfiguration.exposure = 1.04;
+    }
     // 선택 표시
     const hl = new B.HighlightLayer("hl", scene, { isStroke: true, mainTextureRatio: 0.5 });
     hl.innerGlow = false; hl.outerGlow = true;
@@ -265,6 +275,7 @@
     sg.getShadowMap().refreshRate = state.quality ? 1 : 0;
     state.ctx.sun.shadowEnabled = state.quality;
     state.ctx.glow.isEnabled = true;
+    if (state.ctx.ssao) state.ctx.ssao.totalStrength = state.quality ? 1.15 : 0;
     $("show-quality").checked = state.quality;
   }
   for (const b of document.querySelectorAll("#shell-mode button"))
