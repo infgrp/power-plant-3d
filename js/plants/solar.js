@@ -40,6 +40,7 @@
       { id: "mode", type: "select", label: "빛의 종류", value: "sun", options: [["sun", "햇빛 (여러 파장)"], ["mono", "단색광 (파장 고르기)"]] },
       { id: "lambda", label: "단색광의 파장", min: 350, max: 1300, step: 10, value: 550, unit: " nm", hint: "1110 nm 보다 긴 적외선은 광자 에너지가 실리콘의 띠 간격(1.12 eV)보다 작아 흡수되지 않는다" },
       { id: "closed", type: "check", label: "외부 회로 연결 (전구)", value: true },
+      { id: "cloud", label: "구름의 양", min: 0, max: 100, step: 1, value: 25, unit: " %", hint: "구름 그림자가 발전소를 지나가면 출력이 갑자기 줄었다가 돌아온다. 태양광 출력이 날씨에 따라 들쭉날쭉한 까닭" },
     ],
     explain: `
     <h3>태양 전지는 발전기가 아니다</h3>
@@ -190,6 +191,107 @@
       }
       const fence = B.Mesh.MergeMeshes(fenceParts, true); fence.material = M.mat("fenceMat", { color: "#7f8a90", metal: true }); fence.isPickable = false;
       ctx.label("태양광 모듈 (추적식 받침)", V3(-38, 6.5, tablesZ[0]));
+
+      const rndS = (a, b) => a + Math.random() * (b - a);
+      /* ── 추적 구동기 · 청소 로봇 · 스트링 전선(직류 흐름) ── */
+      const slewM = M.mat("slewMat", { color: "#3d6e9a", spec: 0.4 });
+      for (const piv of tables) {
+        const sd = B.MeshBuilder.CreateCylinder("slewDrive", { height: 0.5, diameter: 0.7, tessellation: 20 }, scene);
+        sd.rotation.x = Math.PI / 2; sd.position.set(piv.position.x, 2.05, piv.position.z); sd.material = slewM;
+        const mo = B.MeshBuilder.CreateBox("slewMotor", { width: 0.3, height: 0.3, depth: 0.5 }, scene); mo.position.set(piv.position.x + 0.45, 1.85, piv.position.z); mo.material = slewM;
+        PP.info(sd, "추적 구동기", "작은 모터와 기어로 회전축(토크 튜브)을 천천히 돌려 모듈 줄 전체를 하루 동안 태양을 따라 기울인다(단축 추적). 고정식보다 하루 발전량이 15 ~ 25 % 많다.");
+      }
+      const robot = new B.TransformNode("cleanRobot", scene); robot.parent = tables[1];
+      const rb = B.MeshBuilder.CreateBox("robotBody", { width: 2 * MH + 0.4, height: 0.22, depth: 0.5 }, scene); rb.position.y = 0.45; rb.material = M.mat("robotMat", { color: "#f0c419", spec: 0.4 }); rb.parent = robot;
+      const brush = B.MeshBuilder.CreateCylinder("robotBrush", { height: 2 * MH + 0.2, diameter: 0.22, tessellation: 12 }, scene); brush.rotation.z = Math.PI / 2; brush.position.set(0, 0.36, 0.3); brush.material = M.mat("brushMat", { color: "#4a5560", spec: 0.1 }); brush.parent = robot;
+      PP.info(rb, "청소 로봇", "모듈 위를 오가며 솔로 먼지를 쓸어 낸다. 먼지가 쌓이면 빛을 가려 발전량이 몇 % 에서 많게는 20 % 넘게 준다.");
+      const dcFlows = [];
+      const cableM = M.mat("dcCable", { color: "#1e2124", spec: 0.3 });
+      for (const piv of tables) {
+        const x = piv.position.x, z0 = piv.position.z - TL / 2, z1 = piv.position.z + TL / 2;
+        const path = [V3(x, 2.0, z1 - 0.3), V3(x, 2.0, z0 + 0.3), V3(x, 0.35, z0 - 0.3), V3(x, 0.35, tablesZ[0] - 2.2), V3(-28, 0.35, tablesZ[0] - 2.2)];
+        const pp = PP.makePipe(ctx, "dcCable", path, 0.05, cableM, 0.4);
+        const f = new PP.Flow(ctx, { path: pp.path, count: 30, size: 0.14, color: "#ffd23f", glow: true, speed: 4 });
+        dcFlows.push(f);
+      }
+      { const pp = PP.makePipe(ctx, "dcMain", [V3(-28, 0.5, tablesZ[0] - 2.6), V3(-28, 0.5, -20.6), V3(-23, 0.5, -20.6)], 0.1, cableM, 0.5);
+        dcFlows.push(new PP.Flow(ctx, { path: pp.path, count: 30, size: 0.2, color: "#ffd23f", glow: true, speed: 4 })); }
+      const acPath = [V3(-19, 1.6, -22), V3(-17.6, 1.6, -22)];
+      ctx.label("직류 (+ 전류)", V3(-28, 1.6, tablesZ[0] - 3), { cls: "val" });
+      ctx.label("추적 구동기", V3(tables[0].position.x + 0.5, 3.2, tables[0].position.z - 1.5));
+      ctx.label("청소 로봇", V3(tables[1].position.x, 4, tables[1].position.z));
+
+      /* ── 기상 관측 장치 (일사계) ── */
+      const wsx = -18, wsz = -8;
+      const wsPole = B.MeshBuilder.CreateCylinder("wsPole", { height: 3.2, diameter: 0.12 }, scene); wsPole.position.set(wsx, 1.6, wsz); wsPole.material = M.steel;
+      const pyrano = B.MeshBuilder.CreateSphere("pyranometer", { diameter: 0.42, slice: 0.5 }, scene); pyrano.position.set(wsx + 0.35, 3.25, wsz); pyrano.material = M.mat("pyrGlass", { color: "#e8f6ff", alpha: 0.5, spec: 1, power: 200 });
+      const pyrBase = B.MeshBuilder.CreateCylinder("pyrBase", { height: 0.14, diameter: 0.6 }, scene); pyrBase.position.set(wsx + 0.35, 3.18, wsz); pyrBase.material = M.white;
+      const wsBox = B.MeshBuilder.CreateBox("wsBox", { width: 0.5, height: 0.6, depth: 0.3 }, scene); wsBox.position.set(wsx, 1.4, wsz - 0.2); wsBox.material = M.white;
+      PP.info(pyrano, "일사계", "하늘에서 들어오는 햇빛의 세기(W/m²)를 재는 기구. 맑은 한낮에는 약 1000 W/m² 이다. 이 값과 실제 출력을 비교해 모듈이 잘 일하는지 살핀다.");
+      const pyrTag = ctx.label("일사계", V3(wsx + 0.35, 4.0, wsz), { cls: "val" });
+
+      /* ── 모듈 분해 모형: 층이 벌어졌다 모였다 한다 ── */
+      const EX = { x: 8, z: -20, y: 1.6, w: 7, d: 4.2 };
+      const exPed = B.MeshBuilder.CreateBox("exPed", { width: EX.w + 1, height: EX.y, depth: EX.d + 1 }, scene); exPed.position.set(EX.x, EX.y / 2, EX.z); exPed.material = M.mat("standMat", { color: "#2e3a46", spec: 0.3 });
+      const layerDefs = [
+        ["frame", "알루미늄 틀", "#c4cad1", 0.18, "모듈 가장자리를 붙잡아 튼튼하게 하고 받침대에 고정하는 틀.", true],
+        ["backsheet", "백시트", "#f1f3f5", 0.05, "뒷면을 덮는 흰 플라스틱 판. 습기와 전기가 새지 않게 막는다."],
+        ["eva2", "EVA (아래)", "#e8f4ff", 0.05, "셀을 감싸 붙이는 투명한 접착 필름. 열을 가하면 녹아 셀을 단단히 감싼다."],
+        ["cells", "태양 전지(셀) + 리본", "#16346e", 0.06, "실리콘 셀 60 장. 셀 위의 은색 줄(버스바)에 납땜한 구리 리본이 셀을 줄줄이 직렬로 잇는다."],
+        ["eva1", "EVA (위)", "#e8f4ff", 0.05, "셀 위를 덮는 투명한 접착 필름."],
+        ["glass", "강화 유리", "#bfe6ff", 0.1, "우박과 눈의 무게를 견디는 두께 3 mm 남짓의 강화 유리. 철분이 적어 빛이 잘 통하고, 표면에 반사 방지 막을 입힌다."],
+      ];
+      const exLayers = [];
+      const cellTex2 = new B.DynamicTexture("exCells", { width: 512, height: 320 }, scene, true);
+      { const g = cellTex2.getContext(); g.fillStyle = "#e8ecef"; g.fillRect(0, 0, 512, 320);
+        for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) { const x = 6 + i * 50, y = 6 + j * 51; g.fillStyle = "#13295a"; g.fillRect(x, y, 46, 47); g.fillStyle = "rgba(220,226,236,.95)"; for (const bx of [0.2, 0.5, 0.8]) g.fillRect(x, y + 47 * bx - 1, 46, 2); }
+        g.fillStyle = "#c9a24a"; for (let j = 0; j < 6; j++) for (const bx of [0.2, 0.5, 0.8]) g.fillRect(0, 6 + j * 51 + 47 * bx - 0.8, 512, 1.6);
+        cellTex2.update(); }
+      layerDefs.forEach(([key, title, col, th, info, isFrame], i) => {
+        let m;
+        if (isFrame) {
+          const fr = [];
+          for (const dz of [-1, 1]) { const b = B.MeshBuilder.CreateBox("exFrame", { width: EX.w, height: th, depth: 0.14 }, scene); b.position.z = dz * (EX.d / 2); fr.push(b); }
+          for (const dx of [-1, 1]) { const b = B.MeshBuilder.CreateBox("exFrame", { width: 0.14, height: th, depth: EX.d }, scene); b.position.x = dx * (EX.w / 2); fr.push(b); }
+          const jb = B.MeshBuilder.CreateBox("exJBox", { width: 0.8, height: 0.25, depth: 0.5 }, scene); jb.position.set(1.8, 0.05, 0); fr.push(jb);
+          m = B.Mesh.MergeMeshes(fr, true);
+          m.material = M.mat("exFrameMat", { color: col, metal: true });
+        } else {
+          m = B.MeshBuilder.CreateBox("ex_" + key, { width: EX.w - 0.2, height: th, depth: EX.d - 0.2 }, scene);
+          const mt = M.mat("exMat_" + key, { color: col, alpha: key === "glass" ? 0.35 : key.startsWith("eva") ? 0.4 : 1, spec: key === "glass" ? 1 : 0.2 });
+          if (key === "cells") { mt.diffuseTexture = cellTex2; mt.diffuseColor = B.Color3.White(); }
+          m.material = mt;
+          if (key === "glass" || key.startsWith("eva")) m.metadata = { noShadow: true, noOcclude: true };
+        }
+        m.position.set(EX.x, EX.y + 0.2, EX.z);
+        PP.info(m, title, info);
+        exLayers.push({ m, i });
+      });
+      const exTags = layerDefs.map(([, title], i) => ctx.label(title, V3(EX.x + EX.w / 2 + 0.6, EX.y, EX.z - EX.d / 2), { cls: i === 3 ? "val" : "" }));
+      ctx.label("모듈 분해 모형", V3(EX.x, EX.y + 6.6, EX.z), { cls: "big" });
+
+      /* ── 구름과 구름 그림자 ── */
+      if (!ctx.cloud) ctx.cloud = PP.cloudTexture(scene);
+      const cloudM = new B.StandardMaterial("cloudMat", scene);
+      cloudM.diffuseTexture = ctx.cloud; cloudM.opacityTexture = ctx.cloud; cloudM.emissiveColor = new B.Color3(0.82, 0.85, 0.88); cloudM.disableLighting = true; cloudM.backFaceCulling = false; cloudM.alpha = 0.85;
+      const shadowTex = new B.DynamicTexture("cloudShadow", 128, scene, true);
+      { const g = shadowTex.getContext(), gr = g.createRadialGradient(64, 64, 6, 64, 64, 64); gr.addColorStop(0, "rgba(0,0,0,.42)"); gr.addColorStop(0.6, "rgba(0,0,0,.25)"); gr.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); shadowTex.hasAlpha = true; shadowTex.update(); }
+      const shM = new B.StandardMaterial("cloudShadowMat", scene); shM.diffuseTexture = shadowTex; shM.opacityTexture = shadowTex; shM.diffuseColor = B.Color3.Black(); shM.specularColor = B.Color3.Black(); shM.disableLighting = true;
+      const CLOUD_Y = 55, clouds = [];
+      for (let i = 0; i < 9; i++) {
+        const node = new B.TransformNode("cloud", scene);
+        const parts = [];
+        for (let k = 0; k < 8; k++) {
+          const pl = B.MeshBuilder.CreatePlane("cloudPuff", { size: rndS(8, 13) }, scene);
+          pl.parent = node; pl.position.set(rndS(-10, 10), rndS(-1.5, 2.5), rndS(-6, 6)); pl.billboardMode = B.Mesh.BILLBOARDMODE_ALL;
+          if (ctx.glow) ctx.glow.addExcludedMesh(pl);
+          pl.material = cloudM; pl.isPickable = false; pl.metadata = { noShadow: true, noOcclude: true }; parts.push(pl);
+        }
+        const sh = B.MeshBuilder.CreateGround("cloudShadow", { width: 30, height: 22 }, scene);
+        sh.material = shM; sh.isPickable = false; sh.metadata = { noShadow: true, noOcclude: true };
+        clouds.push({ node, parts, sh, x: rndS(-220, 160), z: rndS(-70, 70), r: 13, sp: rndS(5, 8) });
+      }
+
       ctx.label("인버터 실 (직류 → 교류)", V3(-22, 3.6, -22));
       ctx.label("변압기", V3(-16.5, 3.4, -22));
 
@@ -347,8 +449,30 @@
         const n = V3(-Math.sin(tr), Math.cos(tr), 0);
         const cosI = Math.max(0, B.Vector3.Dot(n, sunDir));
         const air = Math.min(1, Math.pow(Math.max(0.02, sunDir.y), 0.35)); // 낮은 태양은 대기를 길게 지나 약해짐
-        s.G = 1000 * I * cosI * air;
-        ctx.sun.intensity = 0.25 + 0.9 * I * air;
+        // 구름: 바람에 흘러가며, 태양과 발전소 사이를 지나면 빛을 가린다
+        const cov = ctx.val("cloud") / 100, field = V3(-40, 2, 0);
+        const hit = field.add(sunDir.scale((CLOUD_Y - field.y) / Math.max(0.08, sunDir.y)));
+        let shade = 0;
+        clouds.forEach((c, i) => {
+          const on = i < Math.round(cov * clouds.length);
+          c.x += c.sp * dt; if (c.x > 200) { c.x = -230; c.z = rndS(-70, 70); }
+          c.node.position.set(c.x, CLOUD_Y, c.z); c.node.setEnabled(on);
+          // 그림자: 구름에서 태양 반대 방향으로 땅에 비친 자리
+          const gx = c.x - sunDir.x * (CLOUD_Y / Math.max(0.08, sunDir.y)), gz = c.z - sunDir.z * (CLOUD_Y / Math.max(0.08, sunDir.y));
+          c.sh.position.set(gx, 0.12, gz); c.sh.setEnabled(on);
+          if (on) { const d = Math.hypot(c.x - hit.x, c.z - hit.z); shade = Math.max(shade, clamp(1 - (d - 8) / 10, 0, 1)); }
+        });
+        s.shade = shade;
+        s.G = 1000 * I * cosI * air * (1 - 0.75 * shade);
+        ctx.sun.intensity = (0.25 + 0.9 * I * air) * (1 - 0.6 * shade);
+        // 직류 흐름 · 청소 로봇 · 분해 모형 · 일사계
+        const gr = clamp(s.G / 1000, 0, 1);
+        for (const f of dcFlows) { f.density = gr; f.update(dt, 0.3 + gr); }
+        s.robT = (s.robT || 0) + dt;
+        robot.position.z = (TL / 2 - 0.6) * Math.sin(s.robT * 0.18); brush.rotation.x += dt * 8;
+        const sep = 0.5 + 0.5 * Math.sin(s.robT * 0.5);
+        exLayers.forEach(({ m, i }) => { m.position.y = EX.y + 0.2 + i * (0.08 + 0.75 * sep); exTags[i].pos.set(EX.x + EX.w / 2 + 0.3, m.position.y + 0.1, EX.z - EX.d / 2); });
+        pyrTag.set(`일사계 ${(1000 * I * air * (1 - 0.75 * shade)).toFixed(0)} W/m²`);
         sm.emissiveColor.set(1, 0.95 * (0.6 + 0.4 * air), 0.7 * air);
         const mono = ctx.val("mode") === "mono";
         const lam = ctx.val("lambda");
@@ -482,6 +606,9 @@
           cell: { label: "태양 전지 단면", target: [11, 7.5, 0], alpha: -Math.PI / 2 - 0.05, beta: 1.42, radius: 24 },
           junction: { label: "p-n 접합 가까이", target: [7, 9.6, 0], alpha: -Math.PI / 2 - 0.12, beta: 1.36, radius: 11 },
           panel: { label: "태양광 모듈", target: [-36, 3, -2], alpha: Math.PI + 0.6, beta: 1.15, radius: 40 },
+          layers: { label: "모듈 분해", target: [8, 4.2, -20], alpha: -Math.PI / 2 - 0.35, beta: 1.15, radius: 15 },
+          wiring: { label: "추적기·전선", target: [-40, 1.5, -15], alpha: -Math.PI / 2 - 0.4, beta: 1.12, radius: 30 },
+          sky: { label: "구름과 출력", target: [-40, 18, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.2, radius: 150 },
         },
         update,
         readouts() {
@@ -491,6 +618,7 @@
             ["실리콘 띠 간격", EG + " eV"],
             ["흡수 여부", s.mono ? (E < EG ? "흡수 안 됨 — 통과" : E > 2.0 ? "흡수 · 남는 에너지는 열" : "흡수 — 전자-양공 쌍") : "띠 간격보다 큰 광자만 흡수", "wide " + (s.mono && E < EG ? "bad" : "good")],
             ["패널이 받는 빛", s.G.toFixed(0) + " W/m²"],
+            ["구름 그림자", s.shade > 0.05 ? `발전소를 가림 (−${(75 * s.shade).toFixed(0)} %)` : "없음", s.shade > 0.05 ? "warn" : "good"],
             ["빛과 패널이 이루는 각", ((Math.acos(clamp(s.cosI, 0, 1)) * 180) / Math.PI).toFixed(0) + "° (0°가 수직)"],
             ["셀 하나의 전류", ctx.val("closed") ? (9.5 * s.G / 1000).toFixed(1) + " A" : "0 A"],
             ["셀 하나의 전압", s.G > 5 ? (0.6 + 0.026 * Math.log(Math.max(0.01, s.G / 1000))).toFixed(2) + " V" : "0 V"],
