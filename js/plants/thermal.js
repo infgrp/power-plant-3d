@@ -91,6 +91,18 @@
       <li><b>복수기</b>: 일을 마친 증기를 냉각수로 식혀 물로 되돌린다. 증기가 물로 바뀌며 부피가 크게 줄어 터빈 출구가 진공에 가까워진다.</li>
       <li><b>급수 펌프</b>: 물을 다시 높은 압력으로 보일러에 보낸다. 물은 이렇게 닫힌 고리를 돈다.</li>
     </ol>
+    <h3>터빈 날개는 어떻게 힘을 받을까? <small>('터빈 날개 확대' 시점)</small></h3>
+    <ol>
+      <li><b>고정 날개 (노즐)</b>: 날개 사이 통로가 휘면서 좁아진다. 증기가 지나며 <b>압력이 떨어지는 만큼 속도가 빨라져</b> 초속 400 m 넘게 비스듬히 뿜어진다. 열에너지 → 운동 에너지.</li>
+      <li><b>회전 날개</b>: 빠른 증기가 오목한 날개에 부딪혀 방향이 거의 반대로 꺾인다. 날개가 증기의 방향을 바꾸어 주었으므로 증기도 날개를 반대쪽으로 민다(<span class="key">작용 반작용</span>, 운동량 변화 = 충격량).</li>
+      <li>날개가 움직이고 있으므로 날개가 느끼는 증기의 속도는 <b>뿜어진 증기 속도 − 날개 속도</b>이다(초록·하늘색 화살표). 날개 속도가 증기 속도의 절반쯤일 때 증기가 거의 곧게, 느리게 빠져나가며 가장 많은 에너지를 넘겨준다.</li>
+    </ol>
+    <p>이런 단이 수십 개 이어져 증기는 조금씩 압력과 온도를 잃는다. 저압 터빈의 마지막 날개는 길이가 1 m 를 넘어 끝이 초속 700 m (소리의 2배)로 돈다.</p>
+    <h3>재열과 자연 순환 <small>('재열·자연 순환' 시점)</small></h3>
+    <ul>
+      <li><b>재열</b>: 고압 터빈에서 나온 증기를 보일러로 되돌려 다시 540 °C 로 데운 뒤 중압 터빈으로 보낸다. 같은 연료로 일을 더 많이 하고, 저압 터빈 끝에서 물방울이 날개를 깎는 것도 막는다.</li>
+      <li><b>자연 순환</b>: 드럼의 물은 화로 바깥의 강수관으로 내려가고(차고 무거움), 화로 벽 수관에서 끓어 거품이 섞이면(가벼움) 위로 올라간다. 펌프 없이 밀도 차이만으로 물이 돈다.</li>
+    </ul>
     <h3>왜 열을 버려야 할까?</h3>
     <p>열기관은 높은 온도에서 받은 열의 일부만 일로 바꿀 수 있고 나머지는 낮은 온도 쪽(냉각수)에 버려야 한다(열역학 제2법칙). 이론적인 최대 효율(카르노 효율)은</p>
     <span class="eq">η<sub>max</sub> = 1 − T<sub>L</sub> / T<sub>H</sub> ≈ 1 − 313 K / 813 K ≈ 62 %<small>실제 석탄 화력의 효율은 약 35 ~ 42 %, 가스 복합 화력은 약 60 %</small></span>
@@ -486,6 +498,200 @@
         }
         ctx.label("개폐소 (차단기)", V3(sx, 12, sz)); }
 
+      /* ── 재열기: 고압 터빈 → 보일러(재열기) → 중압 터빈 ── */
+      let rhCold, rhHot;
+      { const rx = bx + bw / 2;
+        const rh = [V3(rx - 0.3, 15.6, -3), V3(bx + 3.9, 15.6, -3)];
+        for (let i = 0; i < 9; i++) {
+          const x = bx + 3.6 - i * 0.85, zA = i % 2 ? 2.5 : -2.5;
+          rh.push(V3(x, 15.0, zA), V3(x, 12.2, zA), V3(x - 0.42, 12.2, -zA), V3(x - 0.42, 15.0, -zA));
+        }
+        rh.push(V3(bx - 4.1, 15.6, 3), V3(rx - 0.3, 15.6, 3));
+        const rhm = B.MeshBuilder.CreateTube("reheater", { path: PP.roundPath(rh, 0.3, 3), radius: 0.13, tessellation: 8 }, scene);
+        rhm.material = shMat;
+        PP.info(rhm, "재열기", "고압 터빈에서 일을 하고 식어 나온 증기(약 350 °C)를 보일러로 다시 데려와 약 540 °C 로 한 번 더 데운다. 다시 뜨거워진 증기가 중압·저압 터빈에서 일을 하므로 효율이 높아지고, 저압 터빈 끝에서 증기가 물방울로 너무 많이 맺히는 것도 막는다.");
+        rhCold = PP.makeFluidPipe(ctx, "coldReheat", [V3(-4.0, AX + 1.0, -1.2), V3(-4.0, AX + 1.0, -3.0), V3(-4.0, 17.5, -3.0), V3(rx + 1.5, 17.5, -3.0), V3(rx + 1.5, 15.6, -3.0), V3(rx - 0.3, 15.6, -3.0)],
+          { radius: 0.45, steam: true, color: "#e9e4dc", glass: "#a7b3bd", speed: 2.6, round: 0.9 });
+        rhHot = PP.makeFluidPipe(ctx, "hotReheat", [V3(rx - 0.3, 15.6, 3.0), V3(rx + 1.5, 15.6, 3.0), V3(rx + 1.5, 18.2, 3.0), V3(-2.2, 18.2, 3.0), V3(-2.2, AX + 1.0, 3.0), V3(-2.2, AX + 1.0, 1.2)],
+          { radius: 0.45, steam: true, color: "#ffffff", glass: "#c99d8c", speed: 3.0, round: 0.9 });
+        PP.info(rhCold.mesh, "저온 재열관", "고압 터빈에서 나온 증기(약 350 °C, 4 MPa)를 보일러의 재열기로 되돌려 보내는 관.");
+        PP.info(rhHot.mesh, "고온 재열관", "재열기에서 다시 540 °C 로 데운 증기를 중압 터빈 입구로 보내는 관.");
+        ctx.label("재열기", V3(bx + 2.6, 12.4, -3.2), { cls: "hot", maxDist: 70 });
+        ctx.label("고압 터빈에서 나온 증기 → 재열기", V3(-9, 18.4, -3), { maxDist: 60 });
+        ctx.label("다시 데운 증기 → 중압 터빈", V3(-9, 19.1, 3), { cls: "hot", maxDist: 60 }); }
+
+      /* ── 자연 순환: 드럼 → 강수관(물이 내려감) → 아래 헤더 → 수관(끓으며 올라감) → 드럼 ── */
+      const downcomers = [], riseFx = [];
+      { for (const sx of [-3, 3]) {
+          const d = PP.makeFluidPipe(ctx, "downcomer", [V3(bx + sx, dY - 0.4, dZ + 1.0), V3(bx + sx, dY - 0.4, bw / 2 + 0.9), V3(bx + sx, 0.9, bw / 2 + 0.9), V3(bx + sx, 0.9, bw / 2 - 0.5)],
+            { radius: 0.32, color: "#2a86d8", glass: "#8fa3b3", speed: 1.8, round: 0.8 });
+          PP.info(d.mesh, "강수관", "증기 드럼의 물이 화로 바깥의 굵은 관으로 내려간다. 바깥 관 속 물은 차고 무겁고, 화로 벽 수관 속은 끓어서 거품이 섞여 가볍다. 이 무게 차이만으로 물이 저절로 돈다 — 자연 순환.");
+          downcomers.push(d);
+        }
+        const hdr = B.MeshBuilder.CreateTube("lowerHeader", { path: [V3(bx - bw / 2 + 0.5, 0.9, -bw / 2 + 0.5), V3(bx - bw / 2 + 0.5, 0.9, bw / 2 - 0.5), V3(bx + bw / 2 - 0.5, 0.9, bw / 2 - 0.5), V3(bx + bw / 2 - 0.5, 0.9, -bw / 2 + 0.5)], radius: 0.3, tessellation: 12, cap: B.Mesh.CAP_ALL }, scene);
+        hdr.material = M.darkSteel;
+        PP.info(hdr, "아래 헤더", "강수관으로 내려온 물을 화로 벽의 수많은 수관에 고루 나누어 주는 굵은 관.");
+        const wallFx = [[V3(bx, 1.4, bw / 2 - 0.75), V3(-bw / 2 + 0.6, 0, -0.05), V3(bw / 2 - 0.6, 0, 0.05)],
+          [V3(bx - bw / 2 + 0.75, 1.4, 0), V3(-0.05, 0, -bw / 2 + 0.6), V3(0.05, 0, bw / 2 - 0.6)],
+          [V3(bx + bw / 2 - 0.75, 1.4, 0), V3(-0.05, 0, -bw / 2 + 0.6), V3(0.05, 0, bw / 2 - 0.6)]];
+        for (const [em, mn, mx] of wallFx) riseFx.push(PP.particles(ctx, { emitter: em, min: mn, max: mx, capacity: 360, rate: 0, minSize: 0.08, maxSize: 0.2, minLife: 2.4, maxLife: 3.6,
+          c1: "#ffffffd0", c2: "#cfeeffb0", dead: "#ffffff00", d1: V3(0, 1, 0), d2: V3(0, 1, 0), p0: 4.5, p1: 6.5 }));
+        ctx.label("강수관 (물이 내려감)", V3(bx + 3, 9, bw / 2 + 1.2), { cls: "cool", maxDist: 70 }); }
+
+      /* ── 터빈 날개 확대 모형: 고정 날개(노즐) + 회전 날개 한 단을 펼쳐 본 단면 ── */
+      const bladeLab = (() => {
+        const L0 = V3(40, 11.2, 16);
+        const node = new B.TransformNode("bladeLab", scene); node.position.copyFrom(L0);
+        const NX0 = -4.2, NX1 = -1.2, RX0 = 0, RX1 = 2.6, XIN = -7.6, XOUT = 5.2, YB = 3.3;
+        const PN = (2 * YB) / 5, PR = (2 * YB) / 7;
+        const aN0 = 0, aN1 = -1.15, aR0 = -0.84, aR1 = 0.84;
+        // 날개 단면 만들기: 꺾인 중심선 + 두께
+        const camber = (c, a0, a1, N = 40) => {
+          const pts = [[0, 0]]; let x = 0, y = 0;
+          for (let k = 1; k <= N; k++) { const t = (k - 0.5) / N, a = lerp(a0, a1, t); x += Math.cos(a); y += Math.sin(a); pts.push([x, y]); }
+          const sc = c / x; return pts.map(([px, py], k) => ({ x: px * sc, y: py * sc, t: k / N, a: lerp(a0, a1, k / N) }));
+        };
+        const bladePoly = (cl, tMax) => {
+          const up = [], lo = [];
+          for (const p of cl) {
+            const th = Math.max(0.035, tMax * Math.sin(Math.PI * Math.min(1, Math.pow(p.t, 0.55) * 0.98 + 0.01)));
+            const nx = -Math.sin(p.a), ny = Math.cos(p.a);
+            up.push([p.x + nx * th / 2, p.y + ny * th / 2]); lo.push([p.x - nx * th / 2, p.y - ny * th / 2]);
+          }
+          return up.concat(lo.reverse());
+        };
+        const clN = camber(NX1 - NX0, aN0, aN1), clR = camber(RX1 - RX0, aR0, aR1);
+        const table = (cl) => (x) => { // x(0..c) → [중심선 y, 각도, 0..1]
+          if (x <= 0) return [0, cl[0].a, 0]; for (let k = 1; k < cl.length; k++) if (cl[k].x >= x) { const u = (x - cl[k - 1].x) / (cl[k].x - cl[k - 1].x); return [lerp(cl[k - 1].y, cl[k].y, u), lerp(cl[k - 1].a, cl[k].a, u), lerp(cl[k - 1].t, cl[k].t, u)]; }
+          const e = cl[cl.length - 1]; return [e.y, e.a, 1]; };
+        const tabN = table(clN), tabR = table(clR);
+        const capN = M.mat("nozCap", { color: "#9fb4c6", spec: 0.4, emissive: "#18222c" }), sideN = M.mat("nozSide", { color: "#8a9aa8", metal: true });
+        const capR = M.mat("rotCap", { color: "#f0c060", spec: 0.5, emissive: "#3a2808" }), sideR = M.mat("rotSide", { color: "#c9a24a", metal: true });
+        const mkBlade = (nm, poly, sideM, capM) => { const e = PP.extrudeXY(scene, nm, poly, -1.0, 1.0, sideM, capM); return [e.side, e.cap]; };
+        // 고정 날개(노즐) — 움직이지 않는다
+        const nozPoly = bladePoly(clN, 0.42).map(([x, y]) => [x + NX0, y]);
+        const nozRow = new B.TransformNode("nozRow", scene); nozRow.parent = node;
+        const yOffN = -clN[clN.length - 1].y / 2;
+        const nozMeshes = mkBlade("nozBlade", nozPoly, sideN, capN);
+        for (const m of nozMeshes) { m.parent = nozRow; m.position.y = yOffN; for (let k = -2; k <= 2; k++) if (k) m.thinInstanceAdd(B.Matrix.Translation(0, k * PN, 0)); m.thinInstanceAdd(B.Matrix.Identity()); }
+        // 회전 날개 — 아래(−y)쪽으로 움직인다 (실제로는 축 둘레를 도는 날개를 평평하게 펼친 것)
+        const rotPoly = bladePoly(clR, 0.5).map(([x, y]) => [x + RX0, y]);
+        const rotRow = new B.TransformNode("rotRow", scene); rotRow.parent = node;
+        const rotMeshes = mkBlade("rotBlade", rotPoly, sideR, capR), NRB = 9;
+        const rotBuf = new Float32Array(16 * NRB);
+        for (const m of rotMeshes) { m.parent = rotRow; m.thinInstanceSetBuffer("matrix", rotBuf, 16, false); m.alwaysSelectAsActiveMesh = true; }
+        PP.info(nozMeshes[1], "고정 날개 (노즐)", "케이스에 붙어 움직이지 않는 날개. 날개 사이 통로가 휘면서 좁아져, 증기가 지나며 압력이 떨어지는 대신 속도가 매우 빨라지고(초속 수백 m) 회전 날개 쪽으로 비스듬히 뿜어진다. 열에너지 → 증기의 운동 에너지.");
+        PP.info(nozMeshes[0], "고정 날개 (노즐)", "증기의 압력을 속도로 바꾸어 회전 날개 쪽으로 비스듬히 뿜어 준다.");
+        PP.info(rotMeshes[1], "회전 날개 (버킷)", "축에 붙어 도는 날개. 빠른 증기가 오목한 면에 부딪혀 방향이 거의 반대로 꺾이면서 날개를 민다(작용 반작용). 증기는 속도를 잃고, 그 운동 에너지가 축을 돌리는 일이 된다.");
+        PP.info(rotMeshes[0], "회전 날개 (버킷)", "증기의 방향이 꺾일 때 생기는 힘으로 날개가 밀려 축이 돈다.");
+        // 위아래 덮개(케이스·축 쪽 링을 펼친 것)
+        const shroudM = M.mat("labShroud", { color: "#4a5866", metal: true });
+        for (const sy of [-1, 1]) {
+          const b = B.MeshBuilder.CreateBox("labShroud", { width: XOUT - XIN, height: 1.3, depth: 2.6 }, scene); b.parent = node; b.position.set((XIN + XOUT) / 2, sy * (YB + 0.65), 0); b.material = shroudM;
+          PP.info(b, sy > 0 ? "터빈 케이스 (펼친 것)" : "회전축 쪽 (펼친 것)", "실제 터빈에서는 날개들이 축 둘레에 빙 둘러 붙어 있다. 그 고리를 잘라 평평하게 펼쳐 놓은 모형이라, 회전 날개가 위아래로 미끄러지듯 움직인다.");
+        }
+        const back = B.MeshBuilder.CreatePlane("labBack", { width: XOUT - XIN + 0.4, height: 2 * YB + 2.6 }, scene); back.parent = node; back.position.set((XIN + XOUT) / 2, 0, 1.25); back.material = M.mat("labBackMat", { color: "#16324b", spec: 0 }); back.isPickable = false;
+        const ped = B.MeshBuilder.CreateBox("labPed", { width: XOUT - XIN + 8, height: 1.6, depth: 5 }, scene); ped.position.set(L0.x + 3, 0.8, L0.z); ped.material = M.mat("afPedMat2", { color: "#2c3a48", spec: 0.3 });
+        for (const sx of [XIN + 0.6, XOUT - 0.6]) { const p = B.MeshBuilder.CreateBox("labPost", { width: 0.5, height: L0.y - YB - 1.3 - 1.6, depth: 0.5 }, scene); p.position.set(L0.x + sx, 1.6 + (L0.y - YB - 1.3 - 1.6) / 2, L0.z); p.material = shroudM; }
+        PP.info(ped, "터빈 날개 확대 모형", "고압 터빈의 한 단(고정 날개 한 줄 + 회전 날개 한 줄)을 크게 키워 펼친 모형. 알갱이 색은 증기의 빠르기(파랑 → 느림, 주황 → 빠름).");
+        // 압력·속도 그래프 판 (축 방향 위치를 모형과 맞춤)
+        const GW = XOUT - XIN, GH = 2.6, gT = new B.DynamicTexture("labGraph", { width: 1300, height: 260 }, scene, true);
+        { const g = gT.getContext(), W = 1300, H = 260, X = (x) => ((x - XIN) / GW) * W;
+          g.fillStyle = "#0e1e2c"; g.fillRect(0, 0, W, H);
+          g.fillStyle = "rgba(140,170,200,.16)"; g.fillRect(X(NX0), 0, X(NX1) - X(NX0), H); g.fillStyle = "rgba(240,190,90,.16)"; g.fillRect(X(RX0), 0, X(RX1) - X(RX0), H);
+          g.font = "bold 26px sans-serif"; g.fillStyle = "#b8cde0"; g.textAlign = "center"; g.fillText("고정 날개", X((NX0 + NX1) / 2), 32); g.fillStyle = "#f0c060"; g.fillText("회전 날개", X((RX0 + RX1) / 2), 32);
+          const sm = (t) => t * t * (3 - 2 * t);
+          const pF = (x) => x < NX0 ? 1 : x < NX1 ? 1 - 0.62 * sm((x - NX0) / (NX1 - NX0)) : 0.38;
+          const cF = (x) => x < NX0 ? 0.24 : x < NX1 ? lerp(0.24, 1, sm((x - NX0) / (NX1 - NX0))) : x < RX0 ? 1 : x < RX1 ? lerp(1, 0.4, sm((x - RX0) / (RX1 - RX0))) : 0.4;
+          const plot = (f, col) => { g.strokeStyle = col; g.lineWidth = 7; g.beginPath(); for (let i = 0; i <= 200; i++) { const x = XIN + (GW * i) / 200, y = H - 30 - f(x) * (H - 80); i ? g.lineTo(X(x), y) : g.moveTo(X(x), y); } g.stroke(); };
+          plot(pF, "#ff6b5a"); plot(cF, "#ffb347");
+          g.textAlign = "left"; g.font = "bold 25px sans-serif";
+          g.fillStyle = "#ff6b5a"; g.fillText("압력", 14, H - 30 - (H - 80) + 26);
+          g.fillStyle = "#ffb347"; g.fillText("증기 속도", 14, H - 30 - 0.24 * (H - 80) - 12);
+          g.textAlign = "right"; g.fillStyle = "#ffb347"; g.fillText("속도를 잃음 = 날개에 일을 줌", W - 14, H - 30 - 0.4 * (H - 80) - 14);
+          g.fillStyle = "#ff6b5a"; g.fillText("압력 ↓ 속도 ↑", X(NX1) + 160, H - 30 - 0.38 * (H - 80) + 34);
+          gT.update(); }
+        const gm = new B.StandardMaterial("labGraphMat", scene); gm.emissiveTexture = gT; gm.disableLighting = true; gm.diffuseColor = B.Color3.Black(); gm.backFaceCulling = false;
+        const gp = B.MeshBuilder.CreatePlane("labGraphPlane", { width: GW, height: GH }, scene); gp.material = gm; gp.parent = node; gp.position.set((XIN + XOUT) / 2, -YB - 1.3 - GH / 2 - 0.5, -1.35);
+        gp.metadata = { noShadow: true }; if (ctx.glow) ctx.glow.addExcludedMesh(gp);
+        PP.info(gp, "압력과 증기 속도", "고정 날개를 지나며 압력(빨강)이 떨어지고 그만큼 속도(주황)가 빨라진다. 회전 날개를 지나며 증기는 압력은 그대로인 채 속도를 잃는다 — 잃은 운동 에너지가 날개를 미는 일로 바뀐 것이다(충동 터빈).");
+        // 증기 알갱이 (색 = 빠르기)
+        const NP = 560, dot = B.MeshBuilder.CreateSphere("labSteam", { diameter: 0.13, segments: 6 }, scene);
+        dot.material = M.mat("labSteamMat", { color: "#ffffff", unlit: true }); dot.parent = node; dot.isPickable = false; dot.alwaysSelectAsActiveMesh = true; dot.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(dot);
+        const dBuf = new Float32Array(16 * NP), cBuf = new Float32Array(4 * NP), P = [];
+        for (let i = 0; i < NP; i++) { P.push({ x: lerp(XIN, XOUT, Math.random()), y: lerp(-YB, YB, Math.random()), z: lerp(-0.85, 0.85, Math.random()) }); dBuf[i * 16 + 15] = 1; cBuf[i * 4 + 3] = 1; }
+        dot.thinInstanceSetBuffer("matrix", dBuf, 16, false); dot.thinInstanceSetBuffer("color", cBuf, 4, false);
+        // 속도 삼각형 화살표
+        const arrow = (name, col) => {
+          const n = new B.TransformNode(name, scene), m = M.mat(name + "M", { color: col, unlit: true });
+          const sh = B.MeshBuilder.CreateCylinder(name + "S", { height: 1, diameter: 0.12 }, scene); sh.parent = n; sh.material = m;
+          const hd = B.MeshBuilder.CreateCylinder(name + "H", { height: 0.4, diameterTop: 0, diameterBottom: 0.36 }, scene); hd.parent = n; hd.material = m;
+          for (const q of [sh, hd]) { q.isPickable = false; q.metadata = { noShadow: true }; }
+          return { set(from, vec) {
+            const Ln = vec.length(); n.setEnabled(Ln > 0.05); if (Ln <= 0.05) return;
+            const d = vec.scale(1 / Ln), ax = B.Vector3.Cross(B.Axis.Y, d), ang = Math.acos(clamp(d.y, -1, 1));
+            n.position.copyFrom(from); n.rotationQuaternion = ax.length() > 1e-6 ? B.Quaternion.RotationAxis(ax.normalize(), ang) : (d.y > 0 ? B.Quaternion.Identity() : B.Quaternion.RotationAxis(B.Axis.X, Math.PI));
+            const sl = Math.max(0.01, Ln - 0.4); sh.scaling.y = sl; sh.position.y = sl / 2; hd.position.y = sl + 0.2; } };
+        };
+        const aC1 = arrow("vC1", "#ffb347"), aU = arrow("vU", "#5dff8a"), aW1 = arrow("vW1", "#7fe3ff"), aF = arrow("vF", "#ffd23f"), aC2 = arrow("vC2", "#8fc4ff"), aMv = arrow("vMove", "#5dff8a");
+        const MD = { maxDist: 42 };
+        const tC1 = ctx.label("뿜어진 증기 속도", V3(0, 0, 0), { cls: "val", ...MD }), tU = ctx.label("날개 속도", V3(0, 0, 0), MD), tW1 = ctx.label("날개가 느끼는 증기", V3(0, 0, 0), { cls: "cool", ...MD });
+        const tF = ctx.label("증기가 날개를 미는 힘", V3(0, 0, 0), { cls: "val", ...MD }), tC2 = ctx.label("느려져 곧게 나감", V3(0, 0, 0), { cls: "cool", ...MD });
+        const tIn = ctx.label("고온·고압 증기 (느림)", L0.add(V3(XIN + 1.2, YB + 1.9, -1.4)), { cls: "hot", ...MD });
+        ctx.label("고정 날개 (노즐)", L0.add(V3((NX0 + NX1) / 2, YB + 1.9, -1.4)), MD);
+        ctx.label("회전 날개", L0.add(V3((RX0 + RX1) / 2 + 0.2, YB + 1.9, -1.4)), { cls: "val", ...MD });
+        const tMv = ctx.label("날개가 움직이는 쪽", V3(0, 0, 0), MD);
+        ctx.label("터빈 날개 확대 — 증기가 날개를 미는 원리", L0.add(V3(-1, YB + 3.4, 0)), { cls: "big", maxDist: 90 });
+        void tIn;
+        const st = { shift: 0, u: 0, c1: 0 };
+        const wrapY = (y) => { const H2 = 2 * YB; y = ((y + YB) % H2 + H2) % H2 - YB; return y; };
+        const keep = (yRel, p, th) => { // 날개 몸통 안으로 들어가지 않게 통로 안쪽으로
+          let ph = ((yRel % p) + p) % p; const m = th / 2 + 0.05; if (ph < m) ph = m; else if (ph > p - m) ph = p - m; return ph; };
+        const thAt = (tMax, t) => Math.max(0.035, tMax * Math.sin(Math.PI * Math.min(1, Math.pow(t, 0.55) * 0.98 + 0.01)));
+        return {
+          st,
+          update(dt, flow, rpm) {
+            const kf = clamp(flow / 0.12, 0, 1), C1 = 5.0 * kf, VAX = C1 * Math.cos(aN1), V0 = 0.55 * VAX;
+            const u = 2.28 * (rpm / 3600);
+            st.u = u; st.c1 = C1;
+            st.shift = (st.shift + u * dt) % PR;
+            for (let k = 0; k < NRB; k++) { const y = (k - (NRB - 1) / 2) * PR - st.shift - clR[clR.length - 1].y / 2 + PR / 2;
+              const vis = Math.abs(y + clR[clR.length - 1].y / 2) < YB - 0.05; const o = k * 16;
+              rotBuf.fill(0, o, o + 16); rotBuf[o] = rotBuf[o + 5] = rotBuf[o + 10] = vis ? 1 : 0; rotBuf[o + 15] = 1; rotBuf[o + 13] = y; }
+            for (const m of rotMeshes) m.thinInstanceBufferUpdated("matrix");
+            const rotOff = -st.shift - clR[clR.length - 1].y / 2 + PR / 2;
+            const step = Math.min(dt, 0.05);
+            for (let i = 0; i < NP; i++) {
+              const q = P[i]; let vx, vy;
+              if (q.x < NX0) { vx = V0; vy = 0; }
+              else if (q.x < NX1) { const [yc, a, t] = tabN(q.x - NX0); vx = lerp(V0, VAX, t * t * (3 - 2 * t)); vy = vx * Math.tan(a);
+                const ph = keep(q.y - (yc + yOffN), PN, thAt(0.42, t)); q.y = yc + yOffN + ph + Math.floor((q.y - (yc + yOffN)) / PN) * PN; }
+              else if (q.x < RX0) { vx = VAX; vy = VAX * Math.tan(aN1); }
+              else if (q.x < RX1) { const [yc, a, t] = tabR(q.x - RX0); vx = VAX; vy = VAX * Math.tan(a) - u;
+                const base = yc + rotOff; const ph = keep(q.y - base, PR, thAt(0.5, t)); q.y = base + ph + Math.floor((q.y - base) / PR) * PR; }
+              else { vx = VAX; vy = VAX * Math.tan(aR1) - u; }
+              q.x += vx * step; q.y = wrapY(q.y + vy * step);
+              if (q.x > XOUT || (kf < 0.02 && Math.random() < 0.002)) { q.x = XIN + Math.random() * 0.3; q.y = lerp(-YB, YB, Math.random()); }
+              const sp = Math.hypot(vx, vy) / 5.0, o = i * 16, c = i * 4, on = kf > 0.02 ? 1 : 0;
+              dBuf[o] = dBuf[o + 5] = dBuf[o + 10] = on; dBuf[o + 12] = q.x; dBuf[o + 13] = q.y; dBuf[o + 14] = q.z;
+              const s2 = clamp(sp, 0, 1); cBuf[c] = lerp(0.35, 1.0, s2); cBuf[c + 1] = lerp(0.7, 0.62, s2); cBuf[c + 2] = lerp(1.0, 0.2, s2);
+            }
+            dot.thinInstanceBufferUpdated("matrix"); dot.thinInstanceBufferUpdated("color");
+            // 화살표 (속도 삼각형: 뿜어진 증기 = 날개 속도 + 날개가 느끼는 증기)
+            const SC = 0.62, F = -1.35;
+            const O1 = L0.add(V3(-0.6, 0.9, F)), c1v = V3(Math.cos(aN1), Math.sin(aN1), 0).scale(C1 * SC), uv = V3(0, -u * SC, 0);
+            aC1.set(O1, c1v); aU.set(O1, uv); aW1.set(O1.add(uv), c1v.subtract(uv));
+            tC1.pos.copyFrom(O1.add(c1v.scale(0.55)).add(V3(0.9, 0.1, 0))); tU.pos.copyFrom(O1.add(uv.scale(0.5)).add(V3(-0.6, 0, 0))); tW1.pos.copyFrom(O1.add(uv).add(c1v.subtract(uv).scale(0.6)).add(V3(0.9, 0, 0)));
+            const fm = clamp(C1 * kf * 0.42, 0, 2.2);
+            aF.set(L0.add(V3((RX0 + RX1) / 2, -0.1, F)), V3(0, -fm, 0)); tF.pos.copyFrom(L0.add(V3((RX0 + RX1) / 2 + 0.3, -fm - 0.4, F))); tF.hidden = fm < 0.2;
+            const c2v = V3(VAX, VAX * Math.tan(aR1) - u, 0).scale(SC);
+            aC2.set(L0.add(V3(RX1 + 0.4, -1.6, F)), c2v); tC2.pos.copyFrom(L0.add(V3(RX1 + 0.6, -1.1, F)).add(c2v.scale(0.6))); tC2.hidden = kf < 0.05;
+            aMv.set(L0.add(V3(RX1 + 0.3, YB - 0.2, F)), V3(0, -1.5 * (rpm / 3600), 0)); tMv.pos.copyFrom(L0.add(V3(RX1 + 1.6, YB - 0.6, F)));
+          },
+        };
+      })();
+
       ctx.label("증기 드럼", V3(bx, bh - 0.6, 1.5));
       ctx.label("불꽃 (연소)", V3(bx - 1, 11, -3), { cls: "hot" });
       ctx.label("수관 벽", V3(bx + bw / 2 - 0.5, 15, -4));
@@ -505,6 +711,8 @@
           harbor: { label: "석탄 부두", target: [-84, 6, 0], alpha: -Math.PI / 2 - 0.7, beta: 1.1, radius: 60 },
           flue: { label: "배연 처리", target: [-20, 14, 22], alpha: -Math.PI / 2 - 1.1, beta: 1.15, radius: 55 },
           tower: { label: "냉각탑", target: [14, 12, 28], alpha: -Math.PI / 2 - 0.3, beta: 1.2, radius: 60 },
+          blades: { label: "터빈 날개 확대", target: [39.4, 9.6, 16], alpha: -Math.PI / 2 - 0.12, beta: 1.42, radius: 19 },
+          reheat: { label: "재열·자연 순환", target: [-14, 13, 0], alpha: -Math.PI / 2 - 0.55, beta: 1.2, radius: 44 },
         },
         update(dt) {
           const f = ctx.val("fuel") / 100;
@@ -532,6 +740,9 @@
           ct.update(dt, s.flow);
           for (const fl of [steamFlow, fwFlow, warmFlow, coolFlow]) fl.update(dt, 0.2 + s.flow, clamp(s.flow * 1.4, 0, 1));
           drumWater.update(dt);
+          for (const fl of [rhCold, rhHot, ...downcomers]) fl.update(dt, 0.2 + s.flow, clamp(s.flow * 1.4, 0, 1));
+          for (const ps of riseFx) ps.emitRate = 160 * s.flow;
+          bladeLab.update(dt, s.flow, s.rpm);
           bubbles.emitRate = 420 * f; drumSteam.emitRate = 90 * s.flow;
           coalFlow.density = f; coalFlow.update(dt, 0.3 + f);
           const pd = s.P / rated.P;
@@ -544,6 +755,9 @@
             ["터빈 회전수", s.rpm.toFixed(0) + " rpm"],
             ["주파수 (2극)", ((s.rpm / 60) * 1).toFixed(1) + " Hz", Math.abs(s.rpm - 3600) < 20 ? "good" : "warn"],
             ["전기 출력", s.P.toFixed(0) + " MW", "good"],
+            ["노즐 출구 증기 속도", (455 * bladeLab.st.c1 / 5).toFixed(0) + " m/s", "val"],
+            ["고압 날개 속도 (r = 0.55 m)", ((TAU * 0.55 * s.rpm) / 60).toFixed(0) + " m/s"],
+            ["저압 마지막 날개 끝 속도", ((TAU * 1.9 * s.rpm) / 60).toFixed(0) + " m/s", "warn"],
             ["효율", s.Q > 1 ? ((100 * s.P) / s.Q).toFixed(0) + " %" : "—"],
             ["냉각수로 버리는 열", Math.max(0, s.Q - s.P).toFixed(0) + " MW", "warn"],
             ["CO₂ 배출 (시간당)", ((s.P * 0.85)).toFixed(0) + " 톤", "bad"],
