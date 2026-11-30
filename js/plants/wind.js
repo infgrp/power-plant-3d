@@ -46,7 +46,25 @@
       paths.push(path);
     }
     const mesh = B.MeshBuilder.CreateRibbon("blade", { pathArray: paths, closePath: true, closeArray: false, sideOrientation: B.Mesh.DOUBLESIDE }, ctx.scene);
-    mesh.material = ctx.M.mat("windBladeHi", { color: "#f4f6f8", spec: 0.45, power: 60, double: true });
+    mesh.material = ctx.M.mat("windBladeHi", { color: "#ffffff", spec: 0.45, power: 60, double: true });
+    // 꼭짓점 색: 끝의 빨간 띠(항공 표지), 앞전 보호 테이프(옅은 회색)
+    { const pos = mesh.getVerticesData(B.VertexBuffer.PositionKind), col = [];
+      for (let i = 0; i < pos.length; i += 3) {
+        const t = (pos[i + 1] - rootR) / (len - rootR);
+        const c = t < 0.22 ? lerp(D, cmax, smooth(0.03, 0.22, t)) : lerp(cmax, 0.42, Math.pow(Math.max(0, t - 0.22) / 0.78, 0.8));
+        let r = 0.96, g = 0.965, b = 0.975;
+        if (t > 0.6 && pos[i + 2] > 0.16 * c) { r = 0.8; g = 0.82; b = 0.85; }
+        if ((t > 0.885 && t < 0.925) || t > 0.955) { r = 0.82; g = 0.2; b = 0.16; }
+        col.push(r, g, b, 1);
+      }
+      mesh.setVerticesData(B.VertexBuffer.ColorKind, col); mesh.useVertexColors = true; }
+    // 뒷전 톱니: 소음을 줄이는 작은 삼각 날
+    mesh.serr = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n; if (t < 0.62 || t > 0.95) continue;
+      const te = paths[i][0], le = paths[i][Math.floor(m / 2)], d = te.subtract(le).normalize();
+      for (let k = 0; k < 2; k++) mesh.serr.push({ p: B.Vector3.Lerp(te, paths[Math.min(n, i + 1)][0], k / 2), d });
+    }
     return mesh;
   }
 
@@ -101,6 +119,24 @@
       for (let i = 0; i <= 16; i++) { const y = (H * i) / 16; tprof.push(V3(lerp(2.25, 1.32, Math.pow(i / 16, 0.9)), y, 0)); }
       const tower = B.MeshBuilder.CreateLathe("tower", { shape: tprof, tessellation: 64, cap: B.Mesh.NO_CAP }, scene);
       tower.material = towerMat;
+      const towerShell = PP.makeShell(ctx, "towerShell", { profile: tprof.map((v) => [v.y, v.x]), thickness: 0.05, gap: [-Math.PI / 2 - 0.7, -Math.PI / 2 + 0.7], mat: towerMat, tess: 72 });
+      towerShell.node.rotation.z = Math.PI / 2;
+      PP.info(towerShell.node, "타워", "높이 80 ~ 120 m 의 강철 탑. 여러 토막을 플랜지(테두리)로 볼트 이음했다. 앞을 잘라 속의 사다리·승강기·전력 케이블을 보이게 했다.");
+      { const tp = [];
+        for (const dz of [-0.25, 0.25]) { const r = B.MeshBuilder.CreateBox("ladderRail", { width: 0.05, height: H - 1, depth: 0.05 }, scene); r.position.set(-1.0, H / 2, dz); tp.push(r); }
+        for (let y = 1; y < H; y += 0.5) { const r = B.MeshBuilder.CreateBox("ladderRung", { width: 0.04, height: 0.04, depth: 0.5 }, scene); r.position.set(-1.0, y, 0); tp.push(r); }
+        const lad = B.Mesh.MergeMeshes(tp, true); lad.material = M.mat("ladderMat", { color: "#e8b21c", metal: true });
+        PP.info(lad, "사다리", "정비하는 사람이 타워 속을 오르는 사다리. 추락을 막는 안전줄이 함께 달려 있다.");
+        const cables = B.Mesh.MergeMeshes([0, 1, 2].map((i) => B.MeshBuilder.CreateTube("cable", { path: [V3(0.7, 1.2, -0.2 + i * 0.2), V3(0.6, H - 1, -0.2 + i * 0.2)], radius: 0.07 }, scene)), true);
+        cables.material = M.mat("cableBlack", { color: "#1e2124", spec: 0.3 });
+        PP.info(cables, "전력 케이블", "나셀의 발전기·변환 장치에서 만든 전기를 타워 아래 변압기로 내려보낸다. 나셀이 돌아도 꼬임을 견디도록 늘어뜨려 둔다.");
+        for (const py of [H * 0.34 + 0.2, H * 0.67 + 0.2, H - 1.4]) { const rr = lerp(2.25, 1.32, Math.pow(py / H, 0.9)) - 0.1; const pl = B.MeshBuilder.CreateCylinder("towerPlatform", { height: 0.1, diameter: 2 * rr, tessellation: 40 }, scene); pl.position.y = py; pl.material = M.mat("platMat", { color: "#8a96a2", metal: true }); }
+        const lift = B.MeshBuilder.CreateBox("serviceLift", { width: 0.8, height: 1.6, depth: 0.8 }, scene); lift.position.set(0.1, 18, 0.8); lift.material = M.mat("liftMat", { color: "#c0392b", spec: 0.3 });
+        PP.info(lift, "정비용 승강기", "사람과 공구를 나셀까지 실어 나르는 작은 승강기.");
+        const yawRing = B.MeshBuilder.CreateTorus("yawRing", { diameter: 2.9, thickness: 0.22, tessellation: 48 }, scene); yawRing.position.y = H - 0.05; yawRing.material = M.darkSteel;
+        const yt = B.MeshBuilder.CreateBox("yawTooth", { width: 0.12, height: 0.2, depth: 0.1 }, scene); yt.material = M.darkSteel;
+        for (let i = 0; i < 60; i++) { const a = (i / 60) * TAU; yt.thinInstanceAdd(B.Matrix.RotationY(-a).multiply(B.Matrix.Translation(1.6 * Math.cos(a), H - 0.05, 1.6 * Math.sin(a)))); }
+        PP.info(yawRing, "요 톱니 링", "타워 꼭대기에 고정된 큰 톱니 고리. 나셀의 요 구동 모터 톱니가 이 고리를 따라 돌며 나셀 전체를 돌린다."); }
       const towerParts = [];
       for (const fy of [H * 0.34, H * 0.67, H - 0.15]) {
         const rr = lerp(2.25, 1.32, Math.pow(fy / H, 0.9));
@@ -116,7 +152,7 @@
       fnd.position.y = 0.5; fnd.material = M.concrete;
       const trafo = B.MeshBuilder.CreateBox("padTrafo", { width: 2.2, height: 1.8, depth: 1.6 }, scene);
       trafo.position.set(5.5, 0.9, -3); trafo.material = M.mat("trafoMat", { color: "#6f8a6a", spec: 0.25 });
-      PP.info(tower, "타워", "높이 80 ~ 120 m 의 강철 탑. 여러 토막을 플랜지(테두리)로 볼트 이음했다. 높이 올라갈수록 땅의 마찰이 적어 바람이 세고 고르다. 안에 사다리·승강기와 전력 케이블이 있다.");
+
       PP.info(trafo, "변압기", "발전기에서 나온 전압(약 690 V)을 수십 kV 로 올려 풍력 단지의 전선으로 보낸다.");
       PP.info(door, "타워 출입문", "정비하는 사람이 이 문으로 들어가 사다리나 작은 승강기로 나셀까지 올라간다.");
 
@@ -177,17 +213,43 @@
       rotor.parent = nac; rotor.position.y = LS;
       const sprof = [];
       for (let i = 0; i <= 14; i++) { const t = i / 14; sprof.push([lerp(4.95, 8.9, t), 2.05 * Math.sqrt(Math.max(0.0, 1 - Math.pow(t, 1.7))) + 0.02]); }
-      const spinner = PP.makeShell(ctx, "spinner", { profile: sprof, thickness: 0.08, tess: 72, mat: M.mat("spinMat", { color: "#f7f8f9", spec: 0.5, power: 60, double: true }) });
-      spinner.node.parent = rotor;
+      const spinner = PP.makeShell(ctx, "spinner", { profile: sprof, thickness: 0.08, tess: 72, gap: [-Math.PI / 2 - 0.9, 0.5], mat: M.mat("spinMat", { color: "#f7f8f9", spec: 0.5, power: 60, double: true }) });
+      spinner.node.parent = nac; spinner.node.position.y = LS;
+      const spinnerSolid = PP.makeShell(ctx, "spinnerFar", { profile: sprof, thickness: 0.05, tess: 36, mat: spinner.fullMat });
+      spinnerSolid.node.setEnabled(false);
       PP.info(spinner.node, "허브", "날개 세 개가 붙는 중심. 안에 날개를 비트는 피치 구동 장치가 있다.");
       const blades = [];
+      let bladeSerr = [];
+      const serrMesh = (bl) => {
+        const c = B.MeshBuilder.CreateCylinder("serration", { height: 0.36, diameterTop: 0, diameterBottom: 0.26, tessellation: 3 }, scene);
+        c.scaling.z = 0.12; c.bakeCurrentTransformIntoVertices();
+        c.material = M.mat("serrMat", { color: "#7d8690", spec: 0.3, double: true }); c.parent = bl; c.isPickable = false;
+        for (const q of bladeSerr) {
+          const ax = B.Vector3.Cross(B.Axis.Y, q.d), ang = Math.acos(clamp(q.d.y, -1, 1));
+          const rq = ax.length() > 1e-6 ? B.Quaternion.RotationAxis(ax.normalize(), ang) : B.Quaternion.Identity();
+          c.thinInstanceAdd(B.Matrix.Compose(B.Vector3.One(), rq, q.p.add(q.d.scale(0.14))));
+        }
+        PP.info(c, "뒷전 톱니 (세레이션)", "날개 뒤 가장자리에 붙인 톱니 모양 날. 공기가 날개 끝에서 떨어져 나갈 때 생기는 소음을 줄인다.");
+      };
+      const hubCast = B.MeshBuilder.CreateSphere("hubCasting", { diameter: 2.7, segments: 24 }, scene);
+      hubCast.parent = rotor; hubCast.position.x = 6.2; hubCast.scaling.x = 0.85; hubCast.material = M.mat("hubCastMat", { color: "#7f8b96", metal: true });
+      PP.info(hubCast, "허브 주물", "날개 세 장을 받치는 무거운 쇠 덩어리. 회전자가 받는 힘을 모두 견딘다. 바깥 덮개(스피너)를 잘라 안을 보이게 했다.");
       for (let k = 0; k < 3; k++) {
         const root = new B.TransformNode("bladeRoot", scene);
         root.parent = rotor; root.position.x = 6.2; root.rotation.x = (k * TAU) / 3;
         const pitch = new B.TransformNode("pitch", scene);
         pitch.parent = root;
-        const bl = k === 0 ? makeBlade(ctx, 22, 1.55) : blades[0].getChildMeshes()[0].clone("blade" + k);
+        const bl = k === 0 ? makeBlade(ctx, 22, 1.55) : blades[0].getChildMeshes()[0].clone("blade" + k, null, true);
+        if (k === 0) bladeSerr = bl.serr;
         bl.parent = pitch;
+        serrMesh(bl);
+        // 피치 구동 모터 + 작은 톱니 (날개 뿌리 안쪽)
+        const pm = B.MeshBuilder.CreateCylinder("pitchMotor", { height: 0.9, diameter: 0.34, tessellation: 16 }, scene);
+        pm.parent = root; pm.position.set(0.45, 1.05, 0.45); pm.material = M.mat("pitchMotorMat", { color: "#3d6e9a", spec: 0.4 });
+        PP.info(pm, "피치 구동 모터", "날개 뿌리의 톱니 링을 돌려 날개의 각도를 바꾼다. 바람이 세면 날개를 비틀어 받는 힘을 줄이고, 비상시에는 날개를 바람과 나란히 세워 멈춘다.");
+        const lr = B.MeshBuilder.CreateCylinder("receptor", { height: 0.05, diameter: 0.16, tessellation: 12 }, scene);
+        lr.parent = bl; lr.position.set(0.1, 20.6, 0.2); lr.rotation.z = Math.PI / 2; lr.material = M.mat("receptorMat", { color: "#6b6f75", metal: true });
+        PP.info(lr, "낙뢰 수신부", "날개 끝 가까이에 박힌 금속 단추. 벼락을 받아 날개 속 도선을 따라 땅으로 흘려보내 날개가 부서지지 않게 한다.");
         const pb = B.MeshBuilder.CreateTorus("pitchBearing", { diameter: 1.42, thickness: 0.16, tessellation: 40 }, scene);
         pb.position.y = 1.72; pb.material = M.mat("pbMat", { color: "#9aa4ae", metal: true }); pb.parent = root;
         PP.info(pb, "피치 베어링", "날개 뿌리를 허브에 붙이는 커다란 베어링. 이것을 돌려 날개의 각도(피치)를 바꾼다.");
@@ -230,8 +292,30 @@
       PP.info(pin, "증속기의 작은 톱니바퀴", "큰 바퀴에 물려 빠르게 돈다. 회전 방향은 반대가 된다.");
       PP.info(hsShaft, "고속축", "증속기에서 나와 1분에 1000 ~ 1800 바퀴로 빠르게 돌며 발전기를 돌린다.");
       PP.info(disc, "브레이크 원판", "정비할 때나 바람이 너무 셀 때 회전을 멈춘다.");
-      const gbox = B.MeshBuilder.CreateBox("gbox", { width: 1.7, height: 3.4, depth: 2.6 }, scene);
-      gbox.parent = nac; gbox.position.set(0.9, (LS + HSY) / 2 - 0.1, 0);
+      // 1단: 유성 기어 (링 기어 고정, 유성 캐리어가 주축과 함께 돌고, 가운데 태양 기어가 빨리 돈다)
+      const PX = 2.25, RR = 1.22, RP = 0.42, RS = RR - 2 * RP;
+      const ringG = new B.TransformNode("ringGear", scene); ringG.parent = nac; ringG.position.set(PX, LS, 0);
+      const ringM = M.mat("ringGearMat", { color: "#9aa4ae", metal: true, double: true });
+      const rg = B.MeshBuilder.CreateTorus("ringGearBody", { diameter: 2 * RR + 0.3, thickness: 0.3, tessellation: 64 }, scene); rg.rotation.z = Math.PI / 2; rg.parent = ringG; rg.material = ringM;
+      const rt = B.MeshBuilder.CreateBox("ringTooth", { width: 0.4, height: 0.16, depth: 0.09 }, scene); rt.parent = ringG; rt.material = ringM;
+      for (let i = 0; i < 44; i++) rt.thinInstanceAdd(B.Matrix.Translation(0, RR + 0.02, 0).multiply(B.Matrix.RotationX((i / 44) * TAU)));
+      PP.info(rg, "링 기어 (유성 기어 1단)", "안쪽에 이빨이 난 고정된 큰 고리. 주축과 함께 도는 유성 캐리어가 작은 유성 기어들을 이 고리 안에서 굴리면, 가운데 태양 기어가 몇 배 빨리 돈다. 실제 증속기는 이런 단을 두세 번 거쳐 약 100 배로 빠르게 한다.");
+      const carrier = new B.TransformNode("carrier", scene); carrier.parent = rotor; carrier.position.x = PX;
+      const cplate = B.MeshBuilder.CreateCylinder("carrierPlate", { height: 0.1, diameter: 2 * (RS + RP) + 0.5, tessellation: 40 }, scene);
+      cplate.rotation.z = Math.PI / 2; cplate.position.x = 0.3; cplate.parent = carrier; cplate.material = M.darkSteel;
+      PP.info(cplate, "유성 캐리어", "주축에 붙어 회전자와 같은 빠르기로 돈다. 유성 기어 세 개의 축을 붙잡고 있다.");
+      const planets = [];
+      for (let k = 0; k < 3; k++) {
+        const pn = new B.TransformNode("planetNode", scene); pn.parent = carrier; pn.rotation.x = (k * TAU) / 3;
+        const pg = gear(RP, 13, 0.36, M.mat("planetMat", { color: "#d8a64a", metal: true })); pg.parent = pn; pg.position.y = RS + RP;
+        PP.info(pg, "유성 기어", "링 기어 안쪽을 따라 굴러가며 스스로도 돈다. 마치 행성이 태양 둘레를 돌며 자전하는 것 같아 이런 이름이 붙었다.");
+        planets.push(pg);
+      }
+      const sunG = new B.TransformNode("sunGear", scene); sunG.parent = nac; sunG.position.set(PX, LS, 0);
+      const sg = gear(RS, 10, 0.4, M.mat("sunGearMat", { color: "#e0763a", metal: true })); sg.parent = sunG;
+      PP.info(sg, "태양 기어", "유성 기어들 가운데에 물린 작은 기어. 주축보다 약 (1 + 링 반지름/태양 반지름) 배 빨리 돈다.");
+      const gbox = B.MeshBuilder.CreateBox("gbox", { width: 2.6, height: 3.4, depth: 2.9 }, scene);
+      gbox.parent = nac; gbox.position.set(1.4, (LS + HSY) / 2 - 0.1, 0);
       gbox.material = M.mat("gboxGlass", { color: "#a8d4f0", alpha: 0.16 }); gbox.metadata = { noShadow: true, noOcclude: true };
       PP.info(gbox, "증속기 (기어박스)", "톱니바퀴로 회전을 빠르게 하는 장치. 발전기는 빨리 돌수록 같은 크기에서 큰 기전력을 낸다(ε = NBAω).");
       const gen = PP.makeGenerator(ctx, { length: 3.0, radius: 1.12, poles: 4, parent: nac, position: V3(-3.7, HSY, 0), gap: NGAP, turns: 2, shaftLen: 3.8 });
@@ -258,23 +342,27 @@
       L("허브·날개", V3(7.6, 2.6, 0));
       L("주축 (저속)", V3(2.9, LS + 0.6, 1.1));
       L("증속기", V3(0.9, HSY + 1.4, 1.0), { cls: "val" });
+      L("유성 기어", V3(PX, LS - 1.6, 1.2));
+      L("피치 모터", V3(6.6, LS + 1.5, 0.6));
       L("고속축·브레이크", V3(-1.2, HSY + 1.3, 1.1));
       L("발전기", V3(-3.7, HSY + 1.5, 0.8), { cls: "big" });
       L("전력 변환기", V3(-6.0, 1.0, 1.1));
       L("풍향·풍속계", V3(-5.4, 4.2, 0));
-      ctx.label("타워", V3(2.4, 20, -1.5));
+      ctx.label("타워", V3(2.4, 26, -1.5));
+      ctx.label("사다리·케이블", V3(-1.0, 12, -0.4));
+      ctx.label("정비용 승강기", V3(0.1, 19.2, 0.8));
 
       // 멀리 있는 풍력기들 — 같은 모델(날개·나셀·스피너·타워)을 복제
       const far = [];
       const farNac = PP.makeShell(ctx, "farNac", { profile: [[-7.6, 0.35], [-7.45, 1.45], [-7.05, 2.0], [-6.4, 2.25], [3.0, 2.25], [3.9, 2.08], [4.55, 1.65], [4.85, 1.0]], thickness: 0.1, mat: nacMat, tess: 48, squash: { a: 1.0, b: 1.12, n: 4.5 } });
       const farNacMesh = farNac.shell;
-      const farSpin = PP.makeShell(ctx, "farSpin", { profile: sprof, thickness: 0.05, tess: 36, mat: spinner.fullMat });
+      const farSpin = spinnerSolid; farSpin.node.setEnabled(true);
       const farSpinMesh = farSpin.shell;
       const bladeSrc = blades[0].getChildMeshes()[0];
       for (const [x, z, sc] of [[-75, 95, 1], [15, 135, 1.05], [90, 85, 0.95], [-140, 30, 1], [140, 150, 1.1], [-30, 200, 1]]) {
         const gy = terrainH(x, z);
         const root = new B.TransformNode("farRoot", scene); root.position.set(x, gy, z); root.scaling.setAll(sc);
-        const tw = tower.createInstance("farTower"); tw.parent = root;
+        const tw = far.length === 0 ? tower : tower.createInstance("farTower"); tw.parent = root;
         const fl = flanges.createInstance("farFlange"); fl.parent = root;
         const fy = new B.TransformNode("farYaw", scene); fy.parent = root; fy.position.y = H;
         const fn = new B.TransformNode("farNacNode", scene); fn.parent = fy; fn.position.y = 2.3;
@@ -304,6 +392,67 @@
       }
       wMesh.thinInstanceSetBuffer("matrix", wBuf, 16, false);
 
+      // 날개 끝 소용돌이(팁 보텍스): 날개 끝이 지나간 자리가 나선을 그리며 바람에 실려 간다
+      const NT = 900, tipBuf = new Float32Array(16 * NT), tips = [];
+      const tipMesh = B.MeshBuilder.CreateSphere("tipVortex", { diameter: 1, segments: 6 }, scene);
+      tipMesh.material = M.mat("tipMat", { color: "#e9f6ff", unlit: true }); tipMesh.material.alpha = 0.55; tipMesh.material.disableDepthWrite = true;
+      tipMesh.isPickable = false; tipMesh.alwaysSelectAsActiveMesh = true; tipMesh.metadata = { noShadow: true };
+      for (let i = 0; i < NT; i++) tipBuf[i * 16 + 15] = 1;
+      tipMesh.thinInstanceSetBuffer("matrix", tipBuf, 16, false);
+      if (ctx.glow) ctx.glow.addExcludedMesh(tipMesh);
+      // 풍력 단지: 자갈 정비로 · 크레인 마당 · 변전소 · 기상 관측탑
+      const gravelT = new B.DynamicTexture("wGravel", 256, scene, true);
+      { const g = gravelT.getContext(); g.fillStyle = "#b9b2a4"; g.fillRect(0, 0, 256, 256); for (let i = 0; i < 5000; i++) { const v = 130 + Math.random() * 90; g.fillStyle = `rgb(${v},${v * 0.96},${v * 0.9})`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); } gravelT.update(); }
+      gravelT.uScale = 1; gravelT.vScale = 30;
+      const gravM = M.mat("wGravelMat", { color: "#ffffff", spec: 0.02 }); gravM.diffuseTexture = gravelT;
+      const roadTo = (ax, az, bx, bz, w = 4) => {
+        const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 3), L = [], R = [];
+        const dx = bx - ax, dz = bz - az, ln = Math.hypot(dx, dz), px = -dz / ln, pz = dx / ln;
+        for (let i = 0; i <= n; i++) { const t = i / n, x = lerp(ax, bx, t), z = lerp(az, bz, t);
+          L.push(V3(x + px * w / 2, terrainH(x + px * w / 2, z + pz * w / 2) + 0.08, z + pz * w / 2)); R.push(V3(x - px * w / 2, terrainH(x - px * w / 2, z - pz * w / 2) + 0.08, z - pz * w / 2)); }
+        const r = B.MeshBuilder.CreateRibbon("farmRoad", { pathArray: [L, R] }, scene); r.material = gravM; r.isPickable = false; r.receiveShadows = true; r.metadata = { noShadow: true };
+      };
+      const pad = B.MeshBuilder.CreateGround("cranePad", { width: 16, height: 12 }, scene); pad.position.set(10, 0.05, 2); pad.material = gravM; pad.isPickable = false; pad.metadata = { noShadow: true };
+      PP.info(pad, "크레인 작업장", "풍력기를 세우거나 날개를 갈아 끼울 때 대형 크레인이 서는 다진 자갈 마당.");
+      roadTo(10, -4, 55, -55); roadTo(55, -55, 120, -60);
+      for (const [x, z] of [[-75, 95], [15, 135], [90, 85], [-140, 30], [140, 150], [-30, 200]]) roadTo(x * 0.55, z * 0.55, x, z);
+      roadTo(0, 8, -41, 52); roadTo(0, 8, 8, 74); roadTo(0, 8, 50, 47);
+      // 변전소
+      const ssx = 55, ssz = -55;
+      const yard = B.MeshBuilder.CreateGround("ssYard", { width: 26, height: 20 }, scene); yard.position.set(ssx, 0.06, ssz); yard.material = gravM; yard.isPickable = false; yard.metadata = { noShadow: true };
+      for (let i = 0; i < 2; i++) { const t = B.MeshBuilder.CreateBox("ssTrafo", { width: 4, height: 3.4, depth: 3 }, scene); t.position.set(ssx - 4 + i * 8, 1.7, ssz + 2); t.material = M.mat("trafoMat", { color: "#6f8a6a", spec: 0.25 });
+        const rad = B.MeshBuilder.CreateBox("ssRad", { width: 0.2, height: 2.6, depth: 2.6 }, scene); rad.position.set(ssx - 6.2 + i * 8, 1.6, ssz + 2); rad.material = M.mat("finMat", {});
+        PP.info(t, "변전소 주변압기", "단지 안 풍력기들이 보낸 전기(약 35 kV)를 154 kV 로 올려 전력망에 보낸다."); }
+      const gp = [];
+      for (const x of [ssx - 9, ssx + 9]) for (const z of [ssz - 5, ssz + 7]) { const c = B.MeshBuilder.CreateBox("gantryCol", { width: 0.4, height: 10, depth: 0.4 }, scene); c.position.set(x, 5, z); gp.push(c); }
+      for (const z of [ssz - 5, ssz + 7]) { const b = B.MeshBuilder.CreateBox("gantryBeam", { width: 18.4, height: 0.4, depth: 0.4 }, scene); b.position.set(ssx, 10, z); gp.push(b); }
+      const gantry = B.Mesh.MergeMeshes(gp, true); gantry.material = M.steel;
+      const ctrl = B.MeshBuilder.CreateBox("ssControl", { width: 7, height: 3.6, depth: 4.5 }, scene); ctrl.position.set(ssx + 6, 1.8, ssz - 6.5); ctrl.material = M.mat("ssCtrlMat", { color: "#dfe3e6", spec: 0.2 });
+      PP.info(ctrl, "단지 제어소", "풍력기 수십 대를 원격으로 감시하고 조종하는 건물.");
+      const fparts = [];
+      for (const [ax, az, bx, bz] of [[-13, -10, 13, -10], [13, -10, 13, 10], [13, 10, -13, 10], [-13, 10, -13, -10]]) {
+        const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 3);
+        for (let i = 0; i <= n; i++) { const t = i / n; const fp = B.MeshBuilder.CreateBox("fp", { width: 0.08, height: 2, depth: 0.08 }, scene); fp.position.set(ssx + lerp(ax, bx, t), 1, ssz + lerp(az, bz, t)); fparts.push(fp); }
+        for (const hy of [0.4, 1.9]) fparts.push(B.MeshBuilder.CreateTube("fr", { path: [V3(ssx + ax, hy, ssz + az), V3(ssx + bx, hy, ssz + bz)], radius: 0.03 }, scene));
+      }
+      const fence = B.Mesh.MergeMeshes(fparts, true); fence.material = M.mat("fenceMat", { color: "#7f8a90", metal: true }); fence.isPickable = false;
+      PP.info(gantry, "변전소", "풍력 단지의 전기를 모아 전압을 높이고 송전선에 내보내는 시설.");
+      // 기상 관측탑 (격자 탑 + 여러 높이의 풍속계)
+      const mx = -24, mz = 22, MH = 44;
+      const mp = [];
+      const legs = [[0.8, 0], [-0.4, 0.69], [-0.4, -0.69]];
+      for (const [lx, lz] of legs) mp.push(B.MeshBuilder.CreateTube("mLeg", { path: [V3(mx + lx, 0, mz + lz), V3(mx + lx * 0.6, MH, mz + lz * 0.6)], radius: 0.05 }, scene));
+      for (let y = 2; y < MH; y += 2) { const k = 1 - 0.4 * (y / MH); for (let i = 0; i < 3; i++) { const [ax, az] = legs[i], [bx, bz] = legs[(i + 1) % 3]; mp.push(B.MeshBuilder.CreateTube("mBrace", { path: [V3(mx + ax * k, y, mz + az * k), V3(mx + bx * k, y + 2, mz + bz * k)], radius: 0.025 }, scene)); } }
+      for (const y of [20, 32, MH - 0.5]) { const bm = B.MeshBuilder.CreateBox("mBoom", { width: 3, height: 0.06, depth: 0.06 }, scene); bm.position.set(mx + 1.7, y, mz); mp.push(bm); }
+      const mast2 = B.Mesh.MergeMeshes(mp.filter(Boolean), true); mast2.material = M.mat("mastMat", { color: "#d64a3a", metal: true });
+      PP.info(mast2, "기상 관측탑", "여러 높이에 풍속계·풍향계를 달아 바람이 높이에 따라 어떻게 달라지는지 잰다. 풍력 단지를 짓기 전에 1 년 넘게 바람을 재어 발전량을 미리 계산한다.");
+      const mCups = [];
+      for (const y of [20, 32, MH - 0.5]) { const c = new B.TransformNode("mCup", scene); c.position.set(mx + 3.1, y + 0.2, mz);
+        for (let i = 0; i < 3; i++) { const a = (i / 3) * TAU; const cup = B.MeshBuilder.CreateSphere("mc", { diameter: 0.22, slice: 0.5 }, scene); cup.parent = c; cup.position.set(0.3 * Math.cos(a), 0, 0.3 * Math.sin(a)); cup.rotation.z = Math.PI / 2; cup.rotation.y = -a; cup.material = M.mat("cupMat", { color: "#222", double: true }); }
+        mCups.push(c); }
+      ctx.label("기상 관측탑", V3(mx, MH + 1.5, mz));
+      ctx.label("변전소", V3(ssx, 11.5, ssz));
+
       const s = { yaw: ((210 - 90) * Math.PI) / 180, omega: 0, theta: 0, hsTheta: 0, pitch: 0, P: 0, mis: 0, anem: 0 };
       const hubWorld = new B.Vector3();
       const cams = {
@@ -311,6 +460,9 @@
         nacelle: { label: "나셀 속", target: [0, H + 2, 0], alpha: 0, beta: 1.05, radius: 20 },
         gear: { label: "증속기·발전기", target: [0, H + 2, 0], alpha: 0, beta: 1.0, radius: 11 },
         face: { label: "바람 쪽에서", target: [0, H + 2, 0], alpha: 0, beta: 1.45, radius: 62 },
+        hub: { label: "허브·피치", target: [0, H + 2, 0], alpha: 0, beta: 1.15, radius: 9 },
+        towerIn: { label: "타워 속", target: [0, 16, 0], alpha: -Math.PI / 2, beta: 1.38, radius: 26 },
+        farm: { label: "풍력 단지", target: [20, 10, 20], alpha: -Math.PI / 2 - 0.9, beta: 1.05, radius: 190 },
       };
       const placeCam = (c, lx, lz, local) => {
         const a = yaw.rotation.y, cs = Math.cos(a), sn = Math.sin(a);
@@ -346,6 +498,8 @@
           s.theta += s.omega * dt;
           s.hsTheta = -s.theta * (GR / gr);
           rotor.rotation.x = s.theta;
+          for (const pg of planets) pg.rotation.x = -s.theta * (RR / RP);
+          sunG.rotation.x = s.theta * (1 + RR / RS);
           for (const b of blades) b.rotation.y = s.pitch;
           pin.rotation.x = s.hsTheta; hsShaft.rotation.x = 0; hs.rotation.x = s.hsTheta; pin.rotation.x = 0;
           const Pt = windPower(v) * align * (v >= 25 ? 0 : 1);
@@ -378,11 +532,25 @@
             wBuf[o + 12] = px; wBuf[o + 13] = py; wBuf[o + 14] = pz;
           }
           wMesh.thinInstanceBufferUpdated("matrix");
+          // 날개 끝 소용돌이 흔적
+          if (s.omega > 0.05 && dt > 0) for (const b of blades) { b.computeWorldMatrix(true); tips.push({ p: B.Vector3.TransformCoordinates(V3(0, 22, 0), b.getWorldMatrix()), age: 0 }); }
+          const wv = vv * (1 - 1.6 * a) * 0.9;
+          for (let i = tips.length - 1; i >= 0; i--) { const q = tips[i]; q.age += dt; q.p.addInPlaceFromFloats(dir.x * wv * dt, 0, dir.z * wv * dt); if (q.age > 3.5) tips.splice(i, 1); }
+          while (tips.length > NT) tips.shift();
+          for (let i = 0; i < NT; i++) {
+            const o = i * 16, q = tips[i];
+            if (!q) { tipBuf[o] = tipBuf[o + 5] = tipBuf[o + 10] = 0; continue; }
+            const sc = 0.32 * (1 - q.age / 3.5) + 0.05;
+            tipBuf[o] = tipBuf[o + 5] = tipBuf[o + 10] = sc; tipBuf[o + 12] = q.p.x; tipBuf[o + 13] = q.p.y; tipBuf[o + 14] = q.p.z;
+          }
+          tipMesh.thinInstanceBufferUpdated("matrix");
+          for (const c of mCups) c.rotation.y += v * 1.1 * dt;
           // 시점 (나셀 방향을 따라)
           nac.computeWorldMatrix(true);
           placeCam(cams.nacelle, 0.45, 1, V3(-0.5, 0, 0));
           placeCam(cams.gear, 0.2, 1, V3(-1.6, 0.2, 0));
           placeCam(cams.face, 1, -0.35, V3(2, -2, 0));
+          placeCam(cams.hub, 0.8, -0.75, V3(6.2, LS, 0));
           s.v = v;
         },
         readouts() {
