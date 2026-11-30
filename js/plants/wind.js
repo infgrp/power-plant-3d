@@ -1,0 +1,331 @@
+/* 풍력 발전기 — 날개(양력) → 주축 → 증속기 → 발전기, 투명 나셀로 속을 본다 */
+"use strict";
+(function () {
+  const B = BABYLON, PP = window.PP, V3 = PP.V3, TAU = PP.TAU, clamp = PP.clamp, lerp = PP.lerp;
+  PP.plants = PP.plants || [];
+  const DIRS = ["북", "북북동", "북동", "동북동", "동", "동남동", "남동", "남남동", "남", "남남서", "남서", "서남서", "서", "서북서", "북서", "북북서"];
+  const dirName = (d) => DIRS[Math.round((((d % 360) + 360) % 360) / 22.5) % 16];
+
+  const RHO = 1.225, RREAL = 60, AREA = Math.PI * RREAL * RREAL, PRATED = 5.0, CP = 0.45;
+  const windPower = (v) => (v < 3 || v >= 25 ? 0 : Math.min(PRATED, (0.5 * RHO * AREA * v ** 3 * CP) / 1e6));
+
+  function makeBlade(ctx, len, rootR) {
+    const paths = [];
+    const n = 22, m = 18;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const r = rootR + t * (len - rootR);
+      const chord = t < 0.18 ? lerp(1.0, 2.6, t / 0.18) : lerp(2.6, 0.45, (t - 0.18) / 0.82);
+      const thick = t < 0.18 ? lerp(1.0, 0.55, t / 0.18) : lerp(0.55, 0.08, (t - 0.18) / 0.82);
+      const twist = lerp(0.32, 0.02, Math.min(1, t * 1.3));
+      const path = [];
+      for (let k = 0; k < m; k++) {
+        const a = (k / m) * TAU;
+        // 비대칭 날개꼴: 앞전 둥글고 뒷전 뾰족
+        const zc = (Math.cos(a) * 0.5 + 0.2) * chord;
+        const xc = Math.sin(a) * thick * 0.5 * (0.6 + 0.4 * Math.cos(a)) + (t >= 0.18 ? 0.06 * chord * (1 - Math.cos(a)) * 0.5 : 0);
+        const z = zc * Math.cos(twist) - xc * Math.sin(twist);
+        const x = zc * Math.sin(twist) + xc * Math.cos(twist);
+        path.push(V3(x, r, z));
+      }
+      paths.push(path);
+    }
+    const mesh = B.MeshBuilder.CreateRibbon("blade", { pathArray: paths, closePath: true, closeArray: false, sideOrientation: B.Mesh.DOUBLESIDE }, ctx.scene);
+    mesh.material = ctx.M.mat("windBlade", { color: "#f3f5f7", spec: 0.35, double: true });
+    return mesh;
+  }
+
+  PP.plants.push({
+    id: "wind", name: "풍력 발전기", short: "풍력", icon: "🌬",
+    sub: "바람이 날개에 만드는 양력으로 회전자를 돌리고, 증속기로 회전을 빠르게 하여 발전기를 돌린다",
+    chain: ["바람의 운동 에너지", "날개·주축의 회전", "증속기 (빠른 회전)", "전기 에너지"],
+    controls: [
+      { id: "v", label: "풍속", min: 0, max: 30, step: 0.5, value: 10, unit: " m/s", hint: "3 m/s 부터 돌기 시작(시동 풍속), 약 12 m/s 에서 최대 출력, 25 m/s 를 넘으면 날개를 바람과 나란히 돌리고 멈춘다(정지 풍속)" },
+      { id: "dir", label: "바람이 불어오는 방향", min: 0, max: 355, step: 5, value: 210, fmt: (v) => `${dirName(v)} (${v}°)`, hint: "나셀 위의 풍향계가 방향을 재면 요(yaw) 구동 장치가 나셀을 바람 쪽으로 천천히 돌린다" },
+    ],
+    explain: `
+    <h3>바람의 에너지</h3>
+    <p>넓이 A 인 회전면을 지나는 바람이 1초에 가져오는 운동 에너지(바람의 일률)는</p>
+    <span class="eq">P<sub>바람</sub> = ½ ρ A v³<small>ρ: 공기 밀도 1.2 kg/m³ · 풍속이 2배면 에너지는 8배</small></span>
+    <p>바람을 완전히 멈추게 할 수는 없으므로(공기가 빠져나가야 하므로) 날개가 얻을 수 있는 최대 비율은 16/27 ≈ <b>59.3 %</b> 이다(베츠 한계). 실제 대형 풍력기는 약 45 ~ 50 % 를 얻는다. 날개를 지난 뒤 바람이 느려지는 것을 화면의 알갱이로 볼 수 있다.</p>
+    <h3>날개는 왜 돌까?</h3>
+    <p>날개 단면은 비행기 날개와 같은 모양(날개꼴)이다. 바람이 날개를 지나며 한쪽 면의 압력이 낮아져 <b>양력</b>이 생기고, 그 힘의 회전 방향 성분이 회전자를 돌린다. 날개 끝은 바람보다 6 ~ 8배 빠르게 움직이므로 끝으로 갈수록 날개를 덜 비틀었다.</p>
+    <h3>나셀 속</h3>
+    <ol>
+      <li><b>주축</b>: 회전자는 1분에 10 ~ 15 바퀴로 천천히 돈다.</li>
+      <li><b>증속기</b>(기어박스): 큰 톱니바퀴가 작은 톱니바퀴를 돌려 회전을 약 100배 빠르게 한다(1000 ~ 1800 rpm). 발전기는 빨리 돌수록 같은 크기로 큰 기전력을 낼 수 있기 때문(ε = NBAω).</li>
+      <li><b>발전기</b>: 회전하는 자석과 고정자 코일 사이의 <span class="key">전자기 유도</span>로 교류를 만든다. 바람에 따라 회전수가 변하므로 <b>전력 변환 장치</b>가 60 Hz 로 맞춘다.</li>
+      <li><b>피치 제어</b>: 바람이 너무 세면 날개를 비틀어(피치 각을 키워) 받는 힘을 줄인다. 25 m/s 이상이면 날개를 바람과 나란히 하고 브레이크를 건다.</li>
+    </ol>
+    <p class="note">간단한 소형 풍력기나 직접 구동형(기어 없음)은 극이 아주 많은 발전기를 써서 느린 회전으로도 충분한 주파수를 얻는다(f = 극 수 × rpm / 120).</p>`,
+    build(ctx) {
+      const { scene, M } = ctx;
+      PP.makeGround(ctx, { radius: 240 });
+      const H = 44;
+      const tower = B.MeshBuilder.CreateCylinder("tower", { height: H, diameterTop: 2.6, diameterBottom: 4.4, tessellation: 40 }, scene);
+      tower.position.y = H / 2; tower.material = M.mat("towerMat", { color: "#eef1f4", spec: 0.3 });
+      PP.info(tower, "타워", "높이 80 ~ 120 m 의 강철 탑. 높이 올라갈수록 땅의 마찰이 적어 바람이 세고 고르다. 안에 사다리와 전력 케이블이 있다.");
+      const fnd = B.MeshBuilder.CreateCylinder("fnd", { height: 0.8, diameter: 9, tessellation: 40 }, scene);
+      fnd.position.y = 0.4; fnd.material = M.concrete;
+
+      const yaw = new B.TransformNode("yaw", scene);
+      yaw.position.y = H;
+      const nac = new B.TransformNode("nacelle", scene);
+      nac.parent = yaw; nac.position.y = 2.3;
+      const NGAP = [-0.25, Math.PI / 2 + 0.7];
+      const nshell = PP.makeShell(ctx, "nacShell", {
+        profile: [[-7.2, 0.5], [-6.9, 1.6], [-6.0, 2.2], [3.2, 2.2], [4.3, 1.7], [4.7, 0.9]], thickness: 0.1, gap: NGAP,
+        mat: M.mat("nacMat", { color: "#f1f3f5", spec: 0.35, double: true }), tess: 72,
+      });
+      nshell.node.parent = nac;
+      PP.info(nshell.node, "나셀", "타워 꼭대기에서 회전자를 받치고 주축·증속기·발전기·제어 장치를 담는 집. 버스 한 대만 하다. 겉을 잘라 내어(반투명 보기도 가능) 안을 보이게 했다.");
+      const yb = B.MeshBuilder.CreateCylinder("yawb", { height: 0.6, diameter: 3.0, tessellation: 32 }, scene);
+      yb.parent = yaw; yb.position.y = 0.3; yb.material = M.darkSteel;
+      PP.info(yb, "요(yaw) 구동 장치", "나셀 전체를 수평으로 돌려 회전자가 늘 바람을 정면으로 받게 한다. 바람과 어긋난 각이 θ 이면 얻는 에너지는 대략 cos³θ 배로 준다.");
+      const bed = B.MeshBuilder.CreateBox("bed", { width: 10, height: 0.4, depth: 2.4 }, scene);
+      bed.parent = nac; bed.position.set(-1.3, -1.6, 0); bed.material = M.darkSteel;
+
+      // 회전자(허브 + 날개 + 주축 + 큰 톱니)
+      const LS = -0.55; // 저속축 높이
+      const rotor = new B.TransformNode("windRotor", scene);
+      rotor.parent = nac; rotor.position.y = LS;
+      const spinner = PP.makeShell(ctx, "spinner", { profile: [[4.9, 2.0], [6.4, 1.85], [7.7, 1.15], [8.5, 0.25]], thickness: 0.08, mat: M.mat("spinMat", { color: "#f7f8f9", spec: 0.4, double: true }) });
+      spinner.node.parent = rotor;
+      PP.info(spinner.node, "허브", "날개 세 개가 붙는 중심. 안에 날개를 비트는 피치 구동 장치가 있다.");
+      const blades = [];
+      for (let k = 0; k < 3; k++) {
+        const root = new B.TransformNode("bladeRoot", scene);
+        root.parent = rotor; root.position.x = 6.2; root.rotation.x = (k * TAU) / 3;
+        const pitch = new B.TransformNode("pitch", scene);
+        pitch.parent = root;
+        const bl = makeBlade(ctx, 21, 1.6);
+        bl.parent = pitch;
+        const cuff = B.MeshBuilder.CreateCylinder("cuff", { height: 1.4, diameter: 1.15 }, scene);
+        cuff.position.y = 1.7; cuff.material = M.mat("windBlade", {}); cuff.parent = pitch;
+        PP.info(bl, "날개 (블레이드)", "길이 50 ~ 100 m 의 유리 섬유 강화 플라스틱 날개. 단면이 비행기 날개 모양이라 바람이 지나며 양력이 생기고, 이 힘이 회전자를 돌린다. 뿌리 쪽은 많이, 끝 쪽은 적게 비틀려 있다.");
+        blades.push(pitch);
+      }
+      const mainShaft = B.MeshBuilder.CreateCylinder("mainShaft", { height: 4.6, diameter: 0.7, tessellation: 24 }, scene);
+      mainShaft.rotation.z = Math.PI / 2; mainShaft.position.x = 2.9; mainShaft.material = M.steel; mainShaft.parent = rotor;
+      PP.info(mainShaft, "주축 (저속축)", "회전자와 함께 1분에 10 ~ 15 바퀴로 천천히 도는 굵은 축. 날개가 받은 큰 힘(토크)을 증속기로 전한다.");
+      const bearing = B.MeshBuilder.CreateBox("bearing", { width: 1.0, height: 1.8, depth: 1.8 }, scene);
+      bearing.parent = nac; bearing.position.set(3.6, LS - 0.1, 0); bearing.material = M.mat("bearMat", { color: "#3d6e9a", spec: 0.4 });
+      PP.info(bearing, "주 베어링", "무거운 회전자를 받치면서 매끄럽게 돌게 한다.");
+      function gear(r, teeth, th, mat) {
+        const parts = [B.MeshBuilder.CreateCylinder("g", { height: th, diameter: 2 * r * 0.92, tessellation: 48 }, scene)];
+        for (let i = 0; i < teeth; i++) {
+          const a = (i / teeth) * TAU;
+          const t = B.MeshBuilder.CreateBox("t", { width: (TAU * r) / teeth * 0.5, height: th, depth: r * 0.16 }, scene);
+          t.position.set(Math.sin(a) * r, 0, Math.cos(a) * r); t.rotation.y = a;
+          parts.push(t);
+        }
+        const g = B.Mesh.MergeMeshes(parts, true);
+        g.bakeTransformIntoVertices(B.Matrix.RotationZ(Math.PI / 2));
+        g.material = mat;
+        return g;
+      }
+      const GR = 1.05, gr = 0.4, HSY = LS + GR + gr;
+      const big = gear(GR, 32, 0.45, M.mat("gearMat", { color: "#d8a64a", metal: true }));
+      big.parent = rotor; big.position.x = 0.9;
+      const hs = new B.TransformNode("hs", scene);
+      hs.parent = nac; hs.position.y = HSY;
+      const pin = gear(gr, 12, 0.55, M.mat("pinMat", { color: "#e0763a", metal: true }));
+      pin.parent = hs; pin.position.x = 0.9;
+      const hsShaft = B.MeshBuilder.CreateCylinder("hsShaft", { height: 3.4, diameter: 0.3 }, scene);
+      hsShaft.rotation.z = Math.PI / 2; hsShaft.position.x = -0.8; hsShaft.material = M.steel; hsShaft.parent = hs;
+      const disc = B.MeshBuilder.CreateCylinder("brake", { height: 0.12, diameter: 1.3, tessellation: 32 }, scene);
+      disc.rotation.z = Math.PI / 2; disc.position.x = -1.2; disc.material = M.mat("discMat", { color: "#c9cdd1", metal: true }); disc.parent = hs;
+      const caliper = B.MeshBuilder.CreateBox("caliper", { width: 0.5, height: 0.4, depth: 0.5 }, scene);
+      caliper.parent = nac; caliper.position.set(-1.2, HSY + 0.7, 0); caliper.material = M.mat("calMat", { color: "#c0392b" });
+      PP.info(big, "증속기의 큰 톱니바퀴", "느리게 도는 주축에 붙어 있다. 이빨 수가 많은 큰 바퀴가 작은 바퀴를 돌리면 작은 바퀴는 이빨 수의 비만큼 빨리 돈다. 실제 증속기는 유성 기어 등 여러 단을 거쳐 약 100배로 빠르게 한다(화면은 3.5배).");
+      PP.info(pin, "증속기의 작은 톱니바퀴", "큰 바퀴에 물려 빠르게 돈다. 회전 방향은 반대가 된다.");
+      PP.info(hsShaft, "고속축", "증속기에서 나와 1분에 1000 ~ 1800 바퀴로 빠르게 돌며 발전기를 돌린다.");
+      PP.info(disc, "브레이크 원판", "정비할 때나 바람이 너무 셀 때 회전을 멈춘다.");
+      const gbox = B.MeshBuilder.CreateBox("gbox", { width: 1.7, height: 3.4, depth: 2.6 }, scene);
+      gbox.parent = nac; gbox.position.set(0.9, (LS + HSY) / 2 - 0.1, 0);
+      gbox.material = M.mat("gboxGlass", { color: "#a8d4f0", alpha: 0.16 }); gbox.metadata = { noShadow: true, noOcclude: true };
+      PP.info(gbox, "증속기 (기어박스)", "톱니바퀴로 회전을 빠르게 하는 장치. 발전기는 빨리 돌수록 같은 크기에서 큰 기전력을 낸다(ε = NBAω).");
+      const gen = PP.makeGenerator(ctx, { length: 3.0, radius: 1.12, poles: 4, parent: nac, position: V3(-3.7, HSY, 0), gap: NGAP, turns: 2, shaftLen: 3.8 });
+      const conv = B.MeshBuilder.CreateBox("conv", { width: 1.2, height: 2.2, depth: 2.2 }, scene);
+      conv.parent = nac; conv.position.set(-6.0, -0.4, 0); conv.material = M.mat("convMat", { color: "#5a6b78", spec: 0.3 });
+      PP.info(conv, "전력 변환 장치", "바람에 따라 발전기 회전수가 달라져도 전기를 일정한 60 Hz 교류로 바꾸어 전력망에 보낸다.");
+      // 풍향·풍속계
+      const mast = B.MeshBuilder.CreateCylinder("mast", { height: 1.4, diameter: 0.08 }, scene);
+      mast.parent = nac; mast.position.set(-5.4, 2.8, 0); mast.material = M.steel;
+      const anem = new B.TransformNode("anem", scene);
+      anem.parent = nac; anem.position.set(-5.4, 3.5, 0);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * TAU;
+        const arm = B.MeshBuilder.CreateBox("aarm", { width: 0.6, height: 0.04, depth: 0.04 }, scene);
+        arm.position.set(0.3 * Math.cos(a), 0, 0.3 * Math.sin(a)); arm.rotation.y = -a; arm.parent = anem; arm.material = M.steel;
+        const cup = B.MeshBuilder.CreateSphere("cup", { diameter: 0.24, slice: 0.5 }, scene);
+        cup.position.set(0.6 * Math.cos(a), 0, 0.6 * Math.sin(a)); cup.rotation.z = Math.PI / 2; cup.rotation.y = -a; cup.parent = anem;
+        cup.material = M.mat("cupMat", { color: "#222", double: true });
+      }
+      PP.info(mast, "풍향·풍속계", "바람의 세기와 방향을 재어 요 구동 장치와 피치 제어에 알려 준다.");
+
+      // 이름표 (나셀 기준)
+      const L = (t, p, o = {}) => ctx.label(t, p, Object.assign({ node: nac }, o));
+      L("허브·날개", V3(7.6, 2.6, 0));
+      L("주축 (저속)", V3(2.9, LS + 0.6, 1.1));
+      L("증속기", V3(0.9, HSY + 1.4, 1.0), { cls: "val" });
+      L("고속축·브레이크", V3(-1.2, HSY + 1.3, 1.1));
+      L("발전기", V3(-3.7, HSY + 1.5, 0.8), { cls: "big" });
+      L("전력 변환기", V3(-6.0, 1.0, 1.1));
+      L("풍향·풍속계", V3(-5.4, 4.2, 0));
+      ctx.label("타워", V3(2.4, 20, -1.5));
+
+      // 멀리 있는 풍력기들
+      const far = [];
+      for (const [x, z] of [[-70, 90], [10, 120], [80, 80], [-120, 40]]) {
+        const t = B.MeshBuilder.CreateCylinder("ft", { height: H, diameterTop: 2.2, diameterBottom: 3.8, tessellation: 16 }, scene);
+        t.position.set(x, H / 2, z); t.material = tower.material; t.isPickable = false;
+        const n = B.MeshBuilder.CreateBox("fn", { width: 8, height: 3.6, depth: 3.6 }, scene);
+        n.position.set(x, H + 2.3, z); n.material = nshell.fullMat; n.isPickable = false;
+        const r = new B.TransformNode("fr", scene);
+        r.position.set(x, H + 1.8, z - 4.6);
+        for (let k = 0; k < 3; k++) {
+          const b = B.MeshBuilder.CreateBox("fb", { width: 1.6, height: 21, depth: 0.3 }, scene);
+          b.position.y = 10.5; b.material = M.mat("windBlade", {}); b.isPickable = false;
+          const p = new B.TransformNode("fp", scene); p.parent = r; p.rotation.z = (k * TAU) / 3; b.parent = p;
+        }
+        far.push({ r, ph: Math.random() * TAU });
+      }
+
+      // 바람 알갱이 (줄무늬)
+      const NW = 520;
+      const wMesh = B.MeshBuilder.CreateSphere("windDot", { diameter: 1, segments: 6 }, scene);
+      wMesh.material = M.mat("windDotMat", { color: "#ffffff", unlit: true });
+      wMesh.material.alpha = 0.75;
+      wMesh.isPickable = false; wMesh.alwaysSelectAsActiveMesh = true; wMesh.metadata = { noShadow: true };
+      const wBuf = new Float32Array(16 * NW), wp = [];
+      const SPAN = 80, RV = 21;
+      for (let i = 0; i < NW; i++) {
+        const r = Math.sqrt(Math.random()) * RV * 1.7, a = Math.random() * TAU;
+        wp.push({ s: -SPAN + Math.random() * 2 * SPAN, u: r * Math.cos(a), h: r * Math.sin(a) });
+        wBuf[i * 16 + 15] = 1;
+      }
+      wMesh.thinInstanceSetBuffer("matrix", wBuf, 16, false);
+
+      const s = { yaw: ((210 - 90) * Math.PI) / 180, omega: 0, theta: 0, hsTheta: 0, pitch: 0, P: 0, mis: 0, anem: 0 };
+      const hubWorld = new B.Vector3();
+      const cams = {
+        all: { label: "전체", target: [0, 26, 0], alpha: -Math.PI / 2 + 0.55, beta: 1.32, radius: 90 },
+        nacelle: { label: "나셀 속", target: [0, H + 2, 0], alpha: 0, beta: 1.05, radius: 20 },
+        gear: { label: "증속기·발전기", target: [0, H + 2, 0], alpha: 0, beta: 1.0, radius: 11 },
+        face: { label: "바람 쪽에서", target: [0, H + 2, 0], alpha: 0, beta: 1.45, radius: 62 },
+      };
+      const placeCam = (c, lx, lz, local) => {
+        const a = yaw.rotation.y, cs = Math.cos(a), sn = Math.sin(a);
+        const wx = lx * cs + lz * sn, wz = -lx * sn + lz * cs;
+        c.alpha = Math.atan2(wz, wx);
+        const t = B.Vector3.TransformCoordinates(local, nac.getWorldMatrix());
+        c.target = [t.x, t.y, t.z];
+      };
+      return {
+        defaultCam: "all",
+        graphNote: "풍속에 따른 출력(출력 곡선). 점선은 바람이 가진 에너지의 베츠 한계(59.3 %). 지금 상태는 노란 점.",
+        cams,
+        update(dt) {
+          const v = ctx.val("v"), dirDeg = ctx.val("dir");
+          const target = ((dirDeg - 90) * Math.PI) / 180;
+          let d = target - s.yaw;
+          d = Math.atan2(Math.sin(d), Math.cos(d));
+          s.yaw += clamp(d, -0.35 * dt, 0.35 * dt);
+          yaw.rotation.y = s.yaw;
+          s.mis = Math.abs(d);
+          const align = Math.max(0, Math.cos(Math.min(Math.PI / 2, s.mis))) ** 3;
+          // 피치와 회전
+          let pitchT, omegaT;
+          if (v >= 25) { pitchT = Math.PI / 2 - 0.05; omegaT = 0; }
+          else if (v < 3) { pitchT = 0.5; omegaT = (v / 3) * 0.12; }
+          else {
+            const vr = 11.7;
+            pitchT = v > vr ? clamp((v - vr) * 0.035 + 0.02, 0, 0.6) : 0;
+            omegaT = (7 * Math.min(v, vr)) / RREAL * Math.max(0.35, align);
+          }
+          s.pitch += clamp(pitchT - s.pitch, -0.35 * dt, 0.35 * dt);
+          s.omega += (omegaT - s.omega) * Math.min(1, dt / 3);
+          s.theta += s.omega * dt;
+          s.hsTheta = -s.theta * (GR / gr);
+          rotor.rotation.x = s.theta;
+          for (const b of blades) b.rotation.y = s.pitch;
+          pin.rotation.x = s.hsTheta; hsShaft.rotation.x = 0; hs.rotation.x = s.hsTheta; pin.rotation.x = 0;
+          const Pt = windPower(v) * align * (v >= 25 ? 0 : 1);
+          s.P += (Pt - s.P) * Math.min(1, dt / 2);
+          gen.update(s.hsTheta, clamp(s.P / PRATED, 0, 1), -1);
+          s.anem += v * 1.2 * dt; anem.rotation.y = s.anem;
+          for (const f of far) { f.ph += s.omega * dt * 0.9; f.r.rotation.z = f.ph; }
+          // 바람 알갱이
+          rotor.computeWorldMatrix(true);
+          B.Vector3.TransformCoordinatesToRef(V3(6.2, 0, 0), rotor.getWorldMatrix(), hubWorld);
+          const br = (dirDeg * Math.PI) / 180;
+          const src = V3(Math.sin(br), 0, Math.cos(br));
+          const dir = src.scale(-1), perp = V3(-dir.z, 0, dir.x);
+          const a = v >= 3 && v < 25 ? 0.33 * clamp(s.P / Math.max(0.01, (0.5 * RHO * AREA * v ** 3) / 1e6) / 0.45, 0, 1) * align : 0;
+          const vv = Math.max(0.6, v * 1.3);
+          const len = clamp(0.25 + v * 0.09, 0.3, 3), th = 0.09;
+          for (let i = 0; i < NW; i++) {
+            const q = wp[i];
+            const r = Math.hypot(q.u, q.h);
+            const inDisk = clamp((RV * 1.1 - r) / (RV * 0.35), 0, 1);
+            const f = 1 - a * inDisk * (1 + q.s / Math.sqrt(q.s * q.s + RV * RV));
+            q.s += vv * f * dt;
+            if (q.s > SPAN) { q.s -= 2 * SPAN; const rr = Math.sqrt(Math.random()) * RV * 1.7, aa = Math.random() * TAU; q.u = rr * Math.cos(aa); q.h = rr * Math.sin(aa); }
+            const px = hubWorld.x + dir.x * q.s + perp.x * q.u, py = Math.max(0.5, hubWorld.y + q.h), pz = hubWorld.z + dir.z * q.s + perp.z * q.u;
+            const o = i * 16, l = len * f;
+            wBuf[o] = dir.x * l; wBuf[o + 1] = 0; wBuf[o + 2] = dir.z * l;
+            wBuf[o + 4] = 0; wBuf[o + 5] = th; wBuf[o + 6] = 0;
+            wBuf[o + 8] = perp.x * th; wBuf[o + 9] = 0; wBuf[o + 10] = perp.z * th;
+            wBuf[o + 12] = px; wBuf[o + 13] = py; wBuf[o + 14] = pz;
+          }
+          wMesh.thinInstanceBufferUpdated("matrix");
+          // 시점 (나셀 방향을 따라)
+          nac.computeWorldMatrix(true);
+          placeCam(cams.nacelle, 0.45, 1, V3(-0.5, 0, 0));
+          placeCam(cams.gear, 0.2, 1, V3(-1.6, 0.2, 0));
+          placeCam(cams.face, 1, -0.35, V3(2, -2, 0));
+          s.v = v;
+        },
+        readouts() {
+          const v = s.v || 0;
+          const avail = (0.5 * RHO * AREA * v ** 3) / 1e6;
+          const rpm = (s.omega * 60) / TAU;
+          return [
+            ["풍속", v.toFixed(1) + " m/s"],
+            ["바람이 가진 일률 (½ρAv³)", avail.toFixed(1) + " MW"],
+            ["회전자 회전수", rpm.toFixed(1) + " rpm"],
+            ["발전기 회전수 (증속 ×100)", (rpm * 100).toFixed(0) + " rpm"],
+            ["날개 피치 각", ((s.pitch * 180) / Math.PI).toFixed(0) + "°", s.pitch > 0.3 ? "warn" : ""],
+            ["바람과 어긋난 각", ((s.mis * 180) / Math.PI).toFixed(0) + "°", s.mis > 0.2 ? "warn" : "good"],
+            ["전기 출력", s.P.toFixed(2) + " MW", "good"],
+            ["출력 계수 Cp", avail > 0.01 ? ((100 * s.P) / avail).toFixed(0) + " % (한계 59 %)" : "—"],
+            ["상태", v >= 25 ? "정지 풍속 — 날개 펼침·정지" : v < 3 ? "시동 풍속 미만" : v > 11.7 ? "정격 출력 — 피치 제어" : "발전 중", "wide " + (v >= 25 || v < 3 ? "bad" : "good")],
+          ];
+        },
+        draw(g, w, h) {
+          g.clearRect(0, 0, w, h);
+          const pl = 34, pr = 10, pt = 22, pb = 22;
+          const X = (v) => pl + (v / 30) * (w - pl - pr), Y = (p) => h - pb - (p / 6) * (h - pt - pb);
+          g.strokeStyle = "rgba(255,255,255,.2)"; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(pl, pt - 6); g.lineTo(pl, h - pb); g.lineTo(w - pr, h - pb); g.stroke();
+          g.fillStyle = "rgba(230,244,255,.8)"; g.font = "11px system-ui, sans-serif";
+          for (const v of [0, 5, 10, 15, 20, 25, 30]) g.fillText(v, X(v) - 4, h - 7);
+          for (const p of [0, 2, 4, 6]) g.fillText(p, 12, Y(p) + 4);
+          g.font = "12px system-ui, sans-serif";
+          g.fillText("출력 (MW)", pl + 4, 13); g.fillText("풍속 (m/s)", w - 70, h - 24 - 0);
+          g.setLineDash([4, 4]); g.strokeStyle = "rgba(120,200,255,.6)"; g.beginPath();
+          for (let v = 0; v <= 30; v += 0.25) { const p = (0.5 * RHO * AREA * v ** 3 * 0.593) / 1e6; if (p > 6.5) break; v ? g.lineTo(X(v), Y(p)) : g.moveTo(X(v), Y(p)); }
+          g.stroke(); g.setLineDash([]);
+          g.strokeStyle = "#7dffb0"; g.lineWidth = 2.2; g.beginPath();
+          for (let v = 0; v <= 30; v += 0.1) { const p = windPower(v); v ? g.lineTo(X(v), Y(p)) : g.moveTo(X(v), Y(p)); }
+          g.stroke();
+          g.fillStyle = "rgba(230,244,255,.7)";
+          g.fillText("시동 3", X(3) - 8, Y(0) - 6); g.fillText("정지 25", X(25) - 18, Y(5.4));
+          const v = s.v || 0;
+          g.fillStyle = "#ffd23f"; g.beginPath(); g.arc(X(v), Y(s.P), 5, 0, TAU); g.fill();
+        },
+      };
+    },
+  });
+})();

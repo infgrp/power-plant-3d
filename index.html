@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b3554">
+  <title>발전소 원리 탐구 · 전자기 유도와 태양 전지의 3차원 모형</title>
+  <link rel="stylesheet" href="styles.css?v=1">
+  <script defer src="vendor/babylon.js"></script>
+  <script defer src="js/core.js?v=1"></script>
+  <script defer src="js/plants/generator.js?v=1"></script>
+  <script defer src="js/plants/thermal.js?v=1"></script>
+  <script defer src="js/plants/nuclear.js?v=1"></script>
+  <script defer src="js/plants/wind.js?v=1"></script>
+  <script defer src="js/plants/wave.js?v=1"></script>
+  <script defer src="js/plants/tidal.js?v=1"></script>
+  <script defer src="js/plants/solar.js?v=1"></script>
+  <script defer src="js/app.js?v=1"></script>
+</head>
+<body>
+  <header class="top">
+    <h1><span class="logo" aria-hidden="true">⚡</span>발전소 원리 탐구</h1>
+    <nav id="tabs" class="tabs" role="tablist" aria-label="발전소 고르기"></nav>
+  </header>
+
+  <main class="layout">
+    <section class="stage" id="stage" aria-label="3차원 모형">
+      <canvas id="canvas" tabindex="0" aria-label="발전소 3차원 모형. 드래그하여 돌리고, 휠로 확대하며, 부품을 누르면 설명이 나옵니다."></canvas>
+      <div id="tags" class="tags" aria-hidden="true"></div>
+      <div class="unavailable" id="unavailable" role="status" hidden></div>
+      <div class="cam-bar"><span class="bar-title">시점</span><div id="cams" class="cams"></div></div>
+      <div class="tool-bar">
+        <div class="seg" id="shell-mode" role="group" aria-label="외피 보기">
+          <button type="button" data-m="cut" aria-pressed="true" title="외피의 앞쪽을 잘라 내어 안을 본다">✂ 잘라 보기</button>
+          <button type="button" data-m="glass" aria-pressed="false" title="외피 전체를 반투명하게">◌ 반투명</button>
+          <button type="button" data-m="closed" aria-pressed="false" title="외피를 닫은 실제 겉모습">■ 겉모습</button>
+        </div>
+        <label class="sw" id="field-switch"><input type="checkbox" id="show-field" checked> 자기력선</label>
+        <label class="sw"><input type="checkbox" id="show-labels" checked> 이름표</label>
+        <label class="sw" title="그림자 (느린 컴퓨터에서는 끄세요)"><input type="checkbox" id="show-quality" checked> 그림자</label>
+        <span class="speed"><label for="speed">시간</label><input id="speed" type="range" min="0.25" max="2" step="0.25" value="1"><output id="speed-out">×1</output></span>
+        <button type="button" id="pause" class="tb" aria-pressed="false">❚❚ 멈춤</button>
+        <button type="button" id="fullscreen" class="tb" title="전체 화면">⛶</button>
+      </div>
+      <p class="hint">드래그 회전 · 휠 확대 · 오른쪽 드래그 이동 · 부품을 누르면 설명</p>
+    </section>
+
+    <aside class="panel" aria-label="설명과 조작">
+      <section class="card head">
+        <h2 id="p-title"></h2>
+        <p id="p-sub" class="sub"></p>
+        <div id="chain" class="chain" aria-label="에너지 전환"></div>
+      </section>
+      <section class="card">
+        <h3>조작</h3>
+        <div id="controls" class="controls"></div>
+      </section>
+      <section class="card">
+        <h3>지금 값</h3>
+        <dl id="readouts" class="readouts"></dl>
+        <canvas id="graph" class="graph" aria-label="그래프"></canvas>
+        <p id="graph-note" class="graph-note"></p>
+      </section>
+      <section class="card info-card" id="info-card" aria-live="polite">
+        <h3 id="info-title">부품 설명</h3>
+        <p id="info"></p>
+      </section>
+      <section class="card explain" id="explain"></section>
+    </aside>
+  </main>
+</body>
+</html>
