@@ -11,6 +11,7 @@
     controls: [
       { id: "rod", label: "제어봉 삽입", min: 0, max: 100, step: 1, value: 38, unit: " %", hint: "제어봉은 중성자를 흡수한다. 깊이 넣으면 연쇄 반응이 줄어 출력이 내려가고, 빼면 올라간다" },
       { type: "button", label: "⚠ 긴급 정지 (SCRAM) — 제어봉 모두 떨어뜨리기", action: "scram", cls: "danger" },
+      { type: "button", label: "🔬 핵분열 한 번 천천히 보기", action: "fissionDemo" },
     ],
     explain: `
     <h3>핵분열과 연쇄 반응</h3>
@@ -272,6 +273,10 @@
         },
         action(a) {
           if (a === "scram") { ctx.set("rod", 100); s.scram = true; }
+          if (a === "fissionDemo") {
+            const cam = ctx.scene.activeCamera; cam.target.set(-73.2, 8.9, -6.6); cam.alpha = -Math.PI / 2 - 0.15; cam.beta = 1.35; cam.radius = 7.5;
+            lab.demo();
+          }
         },
         update(dt) {
           const target = ctx.val("rod");

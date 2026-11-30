@@ -280,6 +280,46 @@
         return g;
       };
       mkGal(galA, galB); mkGal(galB, galC);
+
+      /* ── 석탄 부두: 바다 · 석탄선 · 하역기 · 하역 컨베이어 ── */
+      const harbor = PP.makeWater(ctx, { x0: -250, x1: -87, z0: -90, z1: 90, nx: 90, nz: 80, level: 0.35, deep: "#0b3f63", shallow: "#1f7fa0", alpha: 0.93,
+        waves: [{ dir: [1, 0.2], A: 0.18, L: 10, T: 3.4 }, { dir: [0.6, -0.8], A: 0.09, L: 5, T: 2.4, phase: 1 }, { dir: [-0.3, 1], A: 0.05, L: 2.6, T: 1.7, phase: 2.6 }] });
+      harbor.mesh.isPickable = true;
+      PP.info(harbor.mesh, "바다", "큰 화력 발전소는 석탄을 배로 들여오기 쉽고 냉각수를 얻기 쉬운 바닷가에 짓는다.");
+      const quay = B.MeshBuilder.CreateBox("quay", { width: 9, height: 3, depth: 60 }, scene); quay.position.set(-82.5, 0.3, -4); quay.material = M.mat("quayMat", { color: "#b9b4a8" });
+      PP.info(quay, "부두 (안벽)", "석탄선이 대어 석탄을 내리는 콘크리트 부두.");
+      for (let z = -30; z <= 22; z += 6) { const b = B.MeshBuilder.CreateCylinder("bollard", { height: 0.6, diameter: 0.4 }, scene); b.position.set(-86.6, 2.1, z); b.material = M.darkSteel; }
+      // 석탄선
+      const ship = new B.TransformNode("coalShip", scene); ship.position.set(-95, -1.2, -4);
+      { const hullP = [];
+        const prof = [[-21, 0], [-19, 1.6], [18, 1.6], [22, 0.4]];
+        const hull = B.MeshBuilder.CreateBox("shipHull", { width: 10, height: 6, depth: 42 }, scene); hull.position.y = 0.6; hull.material = M.mat("hullMat2", { color: "#7a2b25", spec: 0.25 }); hull.parent = ship;
+        const top = B.MeshBuilder.CreateBox("shipTopside", { width: 10.1, height: 2.2, depth: 42.1 }, scene); top.position.y = 4.4; top.material = M.mat("topsideMat", { color: "#2f3e4e", spec: 0.3 }); top.parent = ship;
+        const bow = B.MeshBuilder.CreateCylinder("shipBow", { height: 8.2, diameter: 10, tessellation: 3 }, scene); bow.rotation.y = Math.PI / 6; bow.scaling.z = 0.8; bow.position.set(0, 1.5, 23.4); bow.material = top.material; bow.parent = ship;
+        const house = B.MeshBuilder.CreateBox("shipHouse", { width: 8, height: 7, depth: 5 }, scene); house.position.set(0, 9, -17); house.material = M.white; house.parent = ship;
+        const funnel = B.MeshBuilder.CreateCylinder("shipFunnel", { height: 3, diameter: 1.8 }, scene); funnel.position.set(0, 14, -18.5); funnel.material = M.mat("funnelMat", { color: "#c0392b" }); funnel.parent = ship;
+        for (let i = 0; i < 5; i++) { const hatch = B.MeshBuilder.CreateBox("hold", { width: 7, height: 0.6, depth: 5.4 }, scene); hatch.position.set(0, 5.7, -9 + i * 7); hatch.material = M.mat("holdMat", { color: "#6b7a59", spec: 0.2 }); hatch.parent = ship;
+          const coal = B.MeshBuilder.CreateCylinder("holdCoal", { height: 1.2, diameterTop: 1.5, diameterBottom: 5.2, tessellation: 4 }, scene); coal.rotation.y = Math.PI / 4; coal.position.set(0, 6.3, -9 + i * 7); coal.material = coalM; coal.parent = ship; }
+        PP.info(hull, "석탄선 (벌크선)", "외국에서 석탄을 실어 오는 큰 배. 한 척에 석탄 10 ~ 15 만 톤을 싣는다 — 100 만 kW 발전소가 열흘 남짓 태울 양이다."); }
+      // 하역기 (부두 레일 위 갠트리)
+      const unl = new B.TransformNode("unloader", scene); unl.position.set(-84, 1.8, 4);
+      { const up = [];
+        for (const dx of [-3, 3]) for (const dz of [-3, 3]) { const l = B.MeshBuilder.CreateBox("ul", { width: 0.6, height: 12, depth: 0.6 }, scene); l.position.set(dx, 6, dz); up.push(l); }
+        const beam = B.MeshBuilder.CreateBox("ub", { width: 30, height: 1.4, depth: 1.8 }, scene); beam.position.set(-8, 13, 0); up.push(beam);
+        const mh = B.MeshBuilder.CreateBox("umh", { width: 5, height: 3.4, depth: 4 }, scene); mh.position.set(2, 15, 0); up.push(mh);
+        const hop = B.MeshBuilder.CreateCylinder("uhop", { height: 3, diameterTop: 4, diameterBottom: 1, tessellation: 4 }, scene); hop.position.set(-1, 9, 0); up.push(hop);
+        const u = B.Mesh.MergeMeshes(up, true); u.material = M.mat("unlMat", { color: "#3a6f9e", metal: true }); u.parent = unl;
+        PP.info(u, "석탄 하역기", "배 위로 팔을 뻗어 집게(그랩)로 석탄을 퍼 올려 부두의 깔때기에 쏟는다. 시간당 수천 톤을 내린다."); }
+      const grabT = new B.TransformNode("grabTrolley", scene); grabT.parent = unl; grabT.position.set(-16, 12, 0);
+      const grabLine = B.MeshBuilder.CreateBox("grabLine", { width: 0.06, height: 1, depth: 0.06 }, scene); grabLine.parent = grabT; grabLine.material = M.darkSteel;
+      const grab = B.MeshBuilder.CreateSphere("grab", { diameter: 2.2, slice: 0.5 }, scene); grab.rotation.x = Math.PI; grab.parent = grabT; grab.material = yellow;
+      PP.info(grab, "그랩 (집게 바가지)", "입을 벌려 석탄 더미에 박힌 뒤 오므려 한 번에 수십 톤을 집어 올린다.");
+      const unloadPath = [V3(-84.5, 3.2, 4), V3(-70, 3.2, 12), V3(-52, 1.4, 12)];
+      mkGal(V3(-84, 1.8, 6), V3(-70, 1.8, 12)); mkGal(V3(-70, 1.8, 12), V3(-53, 1.2, 10));
+      const unloadBelt = new PP.Flow(ctx, { path: unloadPath, count: 50, size: 0.32, color: "#2a2a2a", speed: 3 });
+      ctx.label("석탄선", V3(-95, 16, 4), { cls: "big" });
+      ctx.label("석탄 하역기", V3(-90, 17, 4));
+
       const trestle = B.MeshBuilder.CreateBox("trestle", { width: 0.35, height: 1, depth: 1.4 }, scene); trestle.material = steelBlue;
       for (let k = 1; k < 5; k++) { const p = B.Vector3.Lerp(galB, galC, k / 5); trestle.thinInstanceAdd(B.Matrix.Scaling(1, p.y - 0.9, 1).multiply(B.Matrix.Translation(p.x, (p.y - 0.9) / 2, p.z))); }
       const coalBelt = new PP.Flow(ctx, { path: [galA.add(V3(0, 0.3, 0)), galB.add(V3(0, 0.3, 0)), galC.add(V3(0, 0.3, 0))], count: 70, size: 0.32, color: "#2a2a2a", speed: 3 });
@@ -379,6 +419,73 @@
       ctx.label("변압기 → 송전선", V3(20, 6.5, -3));
       ctx.label("보일러", V3(bx, bh + 1.8, -bw / 2), { cls: "big" });
       ctx.label("과열기", V3(bx - 4.2, bh - 6, -2.6));
+
+      /* ── 탈질 설비(SCR) · 암모니아 탱크 ── */
+      { const scr = B.MeshBuilder.CreateBox("scr", { width: 6.4, height: 6.4, depth: 4.4 }, scene); scr.position.set(bx, 21.4, 9.5);
+        scr.material = M.mat("scrMat", { color: "#c6ced6", alpha: 0.35, spec: 0.4 }); scr.metadata = { noShadow: true, noOcclude: true };
+        const cat = B.MeshBuilder.CreateBox("catalyst", { width: 6, height: 0.7, depth: 4 }, scene); cat.material = M.mat("catMat", { color: "#4f5d52", spec: 0.1 });
+        for (const y of [19.4, 21.4, 23.4]) cat.thinInstanceAdd(B.Matrix.Translation(bx, y, 9.5));
+        PP.info(scr, "탈질 설비 (SCR)", "연소 가스에 암모니아를 뿌린 뒤 벌집 모양 촉매층을 지나게 하여 질소 산화물(NOx)을 질소와 물로 바꾼다. 미세 먼지와 산성비의 원인을 줄인다.");
+        PP.info(cat, "촉매층", "벌집처럼 작은 구멍이 수없이 뚫린 판. 넓은 표면에서 질소 산화물과 암모니아가 반응한다.");
+        const nh3 = B.MeshBuilder.CreateCapsule("nh3Tank", { radius: 1.5, height: 8, orientation: B.Vector3.Right(), tessellation: 20 }, scene); nh3.position.set(bx - 10, 2, 22); nh3.material = M.white;
+        PP.info(nh3, "암모니아 탱크", "탈질 설비에 뿌릴 암모니아(또는 요소수)를 저장한다.");
+        PP.makePipe(ctx, "nh3Pipe", [V3(bx - 10, 3.6, 22), V3(bx - 10, 21.4, 22), V3(bx - 3.2, 21.4, 11)], 0.12, M.mat("nh3PipeMat", { color: "#d6c34a", metal: true }), 1);
+        ctx.label("탈질 설비 (SCR)", V3(bx - 3.6, 25, 9.5)); }
+
+      /* ── 회(재) 저장소 · 트럭 ── */
+      { const silo = B.MeshBuilder.CreateCylinder("ashSilo", { height: 12, diameter: 5, tessellation: 32 }, scene); silo.position.set(bx - 10, 9, 13); silo.material = M.mat("siloMat", { color: "#d9d4cc", spec: 0.2 });
+        const cone = B.MeshBuilder.CreateCylinder("ashCone", { height: 2.4, diameterTop: 5, diameterBottom: 1, tessellation: 32 }, scene); cone.position.set(bx - 10, 1.8, 13); cone.material = silo.material;
+        const legs = B.MeshBuilder.CreateBox("ashLeg", { width: 0.4, height: 3, depth: 0.4 }, scene); legs.material = steelBlue;
+        for (const [dx, dz] of [[-2, -2], [2, -2], [2, 2], [-2, 2]]) legs.thinInstanceAdd(B.Matrix.Translation(bx - 10 + dx, 1.5, 13 + dz));
+        PP.info(silo, "비산재 저장소", "전기 집진기가 모은 재(비산재)를 모아 둔다. 시멘트·콘크리트 원료로 팔려 다시 쓰인다.");
+        PP.makePipe(ctx, "ashPipe", [V3(bx - 1, 2.2, 18), V3(bx - 6, 2.2, 18), V3(bx - 6, 15.5, 15), V3(bx - 9, 15.5, 13)], 0.14, M.darkSteel, 0.8);
+        const truck = new B.TransformNode("ashTruck", scene); truck.position.set(bx - 10, 0, 13);
+        const tk = B.MeshBuilder.CreateCylinder("truckTank", { height: 5, diameter: 2 }, scene); tk.rotation.x = Math.PI / 2; tk.position.set(0, 1.9, 0); tk.parent = truck; tk.material = M.mat("truckTankMat", { color: "#e6e9ec", metal: true });
+        const cab = B.MeshBuilder.CreateBox("truckCab", { width: 2.2, height: 2, depth: 1.8 }, scene); cab.position.set(0, 1.6, 3.4); cab.parent = truck; cab.material = M.mat("truckCabMat", { color: "#2f6fb0", spec: 0.4 });
+        for (const z of [-1.8, 1.4, 3.6]) for (const x of [-1, 1]) { const w = B.MeshBuilder.CreateCylinder("wheel", { height: 0.4, diameter: 0.9 }, scene); w.rotation.z = Math.PI / 2; w.position.set(x, 0.45, z); w.parent = truck; w.material = M.mat("tireMat", { color: "#1a1a1a" }); }
+        ctx.label("비산재 저장소", V3(bx - 10, 16, 13)); }
+
+      let burnerFlames = [];
+      /* ── 고압 급수 가열기 · 주증기 밸브 · 버너 불꽃 ── */
+      { const fwh = B.MeshBuilder.CreateCapsule("fwHeater", { radius: 0.85, height: 6.5, orientation: B.Vector3.Forward(), tessellation: 20 }, scene); fwh.material = M.steel;
+        for (let i = 0; i < 3; i++) { const c = i ? fwh.createInstance("fwh" + i) : fwh; c.position.set(-15, 1.6 + i * 2.1, -2); }
+        PP.info(fwh, "고압 급수 가열기", "터빈 중간에서 뽑아낸 증기로 보일러에 들어갈 물을 미리 데운다. 이미 일을 한 증기의 남은 열을 다시 쓰므로 연료가 덜 든다(재생 사이클).");
+        const ext = PP.makePipe(ctx, "extSteam", [V3(-3, AX + 1.8, -1.5), V3(-3, AX + 1.8, -4.5), V3(-15, AX + 1.8, -4.5), V3(-15, 6.6, -4.5), V3(-15, 6.4, -2)], 0.18, M.mat("extMat", { color: "#c98a6a", metal: true }), 0.6);
+        void ext;
+        ctx.label("급수 가열기", V3(-15, 7.6, -2));
+        for (const dz of [-0.9, 0.9]) {
+          const vb = B.MeshBuilder.CreateCylinder("msValve", { height: 1.6, diameter: 1.4, tessellation: 20 }, scene); vb.position.set(-6.4 + dz * 1.5, AX + 4.6, 0); vb.material = M.mat("valveBody", { color: "#5d6873", metal: true });
+          const act = B.MeshBuilder.CreateBox("msAct", { width: 0.9, height: 1.4, depth: 0.9 }, scene); act.position.set(-6.4 + dz * 1.5, AX + 6.1, 0); act.material = M.mat("valveAct", { color: "#3d6e9a", spec: 0.4 });
+          PP.info(vb, dz < 0 ? "주증기 정지 밸브" : "주증기 조절 밸브", dz < 0 ? "비상시 순식간에 닫혀 터빈으로 가는 증기를 끊는다(과속 방지)." : "열고 닫는 정도로 터빈에 들어가는 증기량을 조절해 출력과 회전수(3600 rpm)를 맞춘다.");
+        }
+        ctx.label("주증기 밸브", V3(-6.4, AX + 7.4, 0));
+        const turb = set.turb;
+        const secM = [M.mat("hpBand", { color: "#c0392b", spec: 0.3 }), M.mat("ipBand", { color: "#e6a23c", spec: 0.3 }), M.mat("lpBand", { color: "#2f6fb0", spec: 0.3 })];
+        [[-6.4, -3.2, 0], [-3.2, 0.6, 1], [0.6, 5.3, 2]].forEach(([xa, xb, k]) => {
+          const xm = (xa + xb) / 2, r = turb.rOut(xm) + 0.5;
+          const band = B.MeshBuilder.CreateTorus("secBand", { diameter: 2 * r, thickness: 0.18, tessellation: 48 }, scene); band.rotation.z = Math.PI / 2; band.position.set(xa + 0.15, AX, 0); band.material = secM[k];
+          ctx.label(["고압 (HP)", "중압 (IP)", "저압 (LP)"][k], V3(xm, AX + r + 0.6, -0.8), { cls: ["hot", "val", "cool"][k] });
+        });
+        // 버너마다 뿜어 나오는 불꽃
+        burnerFlames = [[4, -2], [4, 2], [7, -2], [7, 2]].map(([y, z]) => PP.particles(ctx, { emitter: V3(bx - bw / 2 + 0.4, y, z), min: V3(0, -0.2, -0.2), max: V3(0.2, 0.2, 0.2), capacity: 500, rate: 0,
+          minSize: 0.5, maxSize: 1.3, minLife: 0.25, maxLife: 0.6, add: true, c1: "#fff1a8ff", c2: "#ff7a2acc", dead: "#40100000", d1: V3(1, -0.1, -0.15), d2: V3(1, 0.25, 0.15), p0: 7, p1: 11 })); }
+
+      /* ── 개폐소: 차단기 · 단로기 · 철골 가대 ── */
+      { const sx = 27, sz = -3, por = M.mat("porcelain", { color: "#7a4a32", spec: 0.6 });
+        const gp = [];
+        for (const x of [sx - 4, sx + 4]) for (const z of [sz - 5, sz + 5]) { const c = B.MeshBuilder.CreateBox("swCol", { width: 0.35, height: 11, depth: 0.35 }, scene); c.position.set(x, 5.5, z); gp.push(c); }
+        for (const x of [sx - 4, sx + 4]) { const b = B.MeshBuilder.CreateBox("swBeam", { width: 0.35, height: 0.35, depth: 10.4 }, scene); b.position.set(x, 11, sz); gp.push(b); }
+        const gantry = B.Mesh.MergeMeshes(gp, true); gantry.material = M.steel;
+        PP.info(gantry, "개폐소", "변압기에서 나온 높은 전압의 전기를 송전선에 잇거나 끊는 곳. 사고가 나면 차단기가 순식간에 전류를 끊는다.");
+        for (let i = 0; i < 3; i++) {
+          const z = sz - 2.4 + i * 2.4;
+          const cb = B.MeshBuilder.CreateCylinder("breaker", { height: 3, diameter: 0.6 }, scene); cb.position.set(sx, 2.2, z); cb.material = por;
+          const tank = B.MeshBuilder.CreateBox("breakerBase", { width: 1.2, height: 0.7, depth: 0.9 }, scene); tank.position.set(sx, 0.35, z); tank.material = M.mat("breakerBaseMat", { color: "#8a96a2", metal: true });
+          PP.info(cb, "차단기", "사고로 큰 전류가 흐르면 0.05 초 안에 회로를 끊어 설비를 지킨다. 속에 SF₆ 가스를 넣어 불꽃(아크)을 끈다.");
+          for (const dx of [-2.2, 2.2]) { const ds = B.MeshBuilder.CreateCylinder("disconnector", { height: 2.4, diameter: 0.3 }, scene); ds.position.set(sx + dx, 1.9, z); ds.material = por; }
+        }
+        ctx.label("개폐소 (차단기)", V3(sx, 12, sz)); }
+
       ctx.label("증기 드럼", V3(bx, bh - 0.6, 1.5));
       ctx.label("불꽃 (연소)", V3(bx - 1, 11, -3), { cls: "hot" });
       ctx.label("수관 벽", V3(bx + bw / 2 - 0.5, 15, -4));
@@ -395,6 +502,7 @@
           gen: { label: "발전기 속", target: [10.4, AX, 0], alpha: -Math.PI / 2 + 0.35, beta: 0.95, radius: 13 },
           cond: { label: "복수기", target: [3, 3.5, 0], alpha: -Math.PI / 2 - 0.15, beta: 1.3, radius: 16 },
           yard: { label: "석탄 야적장", target: [-46, 6, -2], alpha: -Math.PI / 2 - 0.7, beta: 1.05, radius: 48 },
+          harbor: { label: "석탄 부두", target: [-84, 6, 0], alpha: -Math.PI / 2 - 0.7, beta: 1.1, radius: 60 },
           flue: { label: "배연 처리", target: [-20, 14, 22], alpha: -Math.PI / 2 - 1.1, beta: 1.15, radius: 55 },
           tower: { label: "냉각탑", target: [14, 12, 28], alpha: -Math.PI / 2 - 0.3, beta: 1.2, radius: 60 },
         },
@@ -414,6 +522,11 @@
           smoke.emitRate = 45 * f;
           for (const fl of flues) fl.update(dt, 0.2 + f, clamp(f * 1.4, 0, 1));
           wheel.rotation.z += dt * 0.8; coalBelt.update(dt, 0.4 + f);
+          for (const ps of burnerFlames) ps.emitRate = 420 * f;
+          unloadBelt.update(dt, 0.4 + f); harbor.update(dt);
+          { const ph = (performance.now() / 1000) % 8, go = ph < 4 ? ph / 4 : 1 - (ph - 4) / 4;
+            grabT.position.x = lerp(-16, -2, go); const drop = Math.max(0, Math.sin(Math.PI * Math.min(1, ph < 4 ? 0 : (ph - 4) / 4)) * 0) + (go < 0.12 ? (0.12 - go) / 0.12 : 0);
+            const L = 3 + 6 * drop; grab.position.y = -L; grabLine.scaling.y = L; grabLine.position.y = -L / 2; }
           sr.position.z = -4 + 8 * Math.sin(performance.now() / 9000);
           aviM.emissiveColor.set(Math.sin(performance.now() / 300) > 0.2 ? 1 : 0.15, 0.08, 0.04);
           ct.update(dt, s.flow);
