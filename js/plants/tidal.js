@@ -5,7 +5,7 @@
   PP.plants = PP.plants || [];
 
   PP.plants.push({
-    id: "tidal", name: "조력 발전소", short: "조력", icon: "🌙",
+    id: "tidal", name: "조력 발전소 (시화호형)", ssao: true, short: "조력", icon: "🌙",
     sub: "밀물·썰물로 생긴 바다와 호수의 수위 차로 방조제 속 수로에 물을 흘려 벌브 수차와 발전기를 돌린다",
     chain: ["달·태양의 인력 (밀물·썰물)", "물의 위치 에너지 (수위 차)", "수차의 회전", "전기 에너지"],
     controls: [
@@ -38,120 +38,375 @@
     build(ctx) {
       const { scene, M } = ctx;
       ctx.hemi.intensity = 0.8;
-      const Y0 = -14, PY = -6.2; // 바닥, 수로 중심 높이
-      const sand = B.MeshBuilder.CreateBox("seabed", { width: 150, height: 1, depth: 70 }, scene);
-      sand.position.set(0, Y0 - 0.5, 28); sand.material = M.sand; sand.isPickable = false;
-      const shore = B.MeshBuilder.CreateBox("shore", { width: 150, height: 18, depth: 40 }, scene);
-      shore.position.set(0, Y0 + 9, 54); shore.material = M.mat("rockT", { color: "#8a8273" });
-      const grass = B.MeshBuilder.CreateBox("grassT", { width: 150, height: 0.4, depth: 40 }, scene);
-      grass.position.set(0, Y0 + 18.2, 54); grass.material = M.ground; grass.isPickable = false;
+      const Y0 = -18, PY = -9, DECK = 8;           // 바닥, 수로 중심, 상판 높이
+      const XS = -12, XL = 12;                     // 발전동 바다 쪽 면, 호수 쪽 면
+      const BW = 5.6, PT = 0.8, NU = 10;          // 호기 한 칸 폭, 칸막이 두께, 호기 수
+      const ZF = -BW / 2 - PT / 2;                 // 앞(잘린) 칸막이 중심
+      const bayZ = (i) => i * BW;                  // i 호기 중심 z
+      const PH_Z1 = bayZ(NU - 1) + BW / 2 + PT / 2;
+      const SL_Z0 = PH_Z1 + 9, NS = 8, SW = 7.2, SPT = 1.6;
+      const slZ = (i) => SL_Z0 + SPT / 2 + i * (SW + SPT) + SW / 2;
+      const SL_Z1 = SL_Z0 + NS * (SW + SPT) + SPT;
+      const WALL_Z1 = 420;
 
-      /* 방조제와 발전 구역 */
-      const dm = M.mat("damMat", { color: "#bdb7aa", double: true });
-      const parts = [];
-      const box = (w, h, d, x, y, z) => { const b = B.MeshBuilder.CreateBox("d", { width: w, height: h, depth: d }, scene); b.position.set(x, y, z); parts.push(b); return b; };
-      box(10, 11.2, 8, 0, 9 - 5.6, 0);                // 수로 위
-      box(10, 4.2, 8, 0, Y0 + 2.1, 0);                 // 수로 아래
-      box(10, 7.6, 1.3, 0, PY, 3.35);                   // 먼 쪽 벽
-      box(10, 23, 9, 0, Y0 + 11.5, 8.5);               // 방조제 (수문 앞)
-      box(10, 23, 13, 0, Y0 + 11.5, 27.5);             // 방조제 (수문 뒤)
-      box(10, 5, 8, 0, Y0 + 2.5, 17);                  // 수문 바닥
-      box(10, 4, 8, 0, 9 - 2, 17);                     // 수문 위 다리
-      const dam = B.Mesh.MergeMeshes(parts, true);
-      dam.material = dm;
-      const nearWall = B.MeshBuilder.CreateBox("nearDam", { width: 10, height: 7.6, depth: 1.3 }, scene);
-      nearWall.position.set(0, PY, -3.35); nearWall.material = dm; nearWall.isVisible = false;
-      ctx.shells.push({ shell: dam, cut: nearWall, fullMat: dm });
-      PP.info(dam, "방조제 · 발전 구역", "바다와 호수를 가르는 둑. 그 속에 물이 지나는 수로와 수차가 있다. 앞면을 잘라 수로의 단면을 보이게 했다.");
+      /* ── 재질: 콘크리트(겉면 · 자른 면), 바위 ── */
+      const speck = (name, base, n, dot, sz = 256) => {
+        const t = new B.DynamicTexture(name, sz, scene, true), g = t.getContext();
+        g.fillStyle = base; g.fillRect(0, 0, sz, sz);
+        for (let i = 0; i < n; i++) { const v = Math.random(); g.fillStyle = dot(v); const r = 1 + Math.random() * 2.5; g.fillRect(Math.random() * sz, Math.random() * sz, r, r); }
+        t.update(); return t;
+      };
+      const conTex = speck("conTex", "#c9c4b8", 4000, (v) => `rgba(${120 + v * 80},${118 + v * 76},${110 + v * 70},.35)`);
+      conTex.uScale = conTex.vScale = 0.12;
+      const conMat = M.mat("phConcrete", { color: "#ffffff", spec: 0.08, double: true }); conMat.diffuseTexture = conTex;
+      const cutTex = new B.DynamicTexture("cutTex", 256, scene, true);
+      { const g = cutTex.getContext(); g.fillStyle = "#b9b3a6"; g.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 900; i++) { const v = Math.random(); g.fillStyle = `rgba(${90 + v * 70},${88 + v * 66},${80 + v * 60},.7)`; g.beginPath(); g.arc(Math.random() * 256, Math.random() * 256, 1.5 + Math.random() * 4, 0, TAU); g.fill(); }
+        g.strokeStyle = "rgba(120,70,50,.18)"; g.lineWidth = 1.5;   // 철근
+        for (let y = 16; y < 256; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
+        cutTex.update(); }
+      cutTex.uScale = cutTex.vScale = 0.16;
+      const cutMat = M.mat("phCut", { color: "#ffffff", spec: 0.05, double: true }); cutMat.diffuseTexture = cutTex;
+      const rockTex = speck("rockTex", "#7c766c", 5000, (v) => `rgba(${70 + v * 90},${66 + v * 84},${58 + v * 76},.6)`);
+      rockTex.uScale = rockTex.vScale = 0.08;
+      const rockMat = M.mat("armorRock", { color: "#ffffff", spec: 0.04 }); rockMat.diffuseTexture = rockTex;
+      const asphalt = speck("asphalt", "#3d4044", 3000, (v) => `rgba(${60 + v * 50},${62 + v * 50},${66 + v * 50},.5)`);
+      asphalt.uScale = 1; asphalt.vScale = 40;
+      const roadMat = M.mat("roadMat", { color: "#ffffff", spec: 0.06 }); roadMat.diffuseTexture = asphalt;
+      const steelBlue = M.mat("steelBlue", { color: "#2f6fa8", metal: true });
+      const yellow = M.mat("craneYellow", { color: "#e8b21c", metal: true });
 
-      /* 수로 */
-      const passage = PP.makeShell(ctx, "passage", { profile: [[-9, 3.6], [-5.5, 2.6], [5.5, 2.6], [9, 3.2]], thickness: 0.15, gap: [-Math.PI / 2 - 1.1, -Math.PI / 2 + 1.1], mat: M.mat("passMat", { color: "#8f99a3", metal: true, double: true }) });
-      passage.node.position.y = PY;
-      PP.info(passage.node, "수차 수로", "바닷물이 호수 쪽으로 흐르는 굵은 관. 입구를 넓게 하여 물을 모아 들인다.");
-      /* 벌브 + 발전기 */
-      const bulb = PP.makeShell(ctx, "bulb", { profile: [[-5.6, 0.15], [-5.0, 0.9], [-4.1, 1.45], [0.2, 1.45], [1.0, 0.95], [1.25, 0.5]], thickness: 0.07, gap: PP.GAP_H, mat: M.mat("bulbMat", { color: "#5f86a8", metal: true, double: true }) });
-      bulb.node.position.y = PY;
-      PP.info(bulb.node, "벌브 (전구 모양 통)", "물속에 잠긴 물방울 모양의 통. 안에 발전기가 들어 있고, 물이 이 통을 감싸고 매끄럽게 흐른다.");
-      const strut = B.MeshBuilder.CreateBox("strut", { width: 2.2, height: 1.3, depth: 0.35 }, scene);
-      strut.position.set(-2, PY + 1.95, 0); strut.material = M.mat("bulbMat", {});
-      const gen = PP.makeGenerator(ctx, { length: 2.7, radius: 1.25, poles: 8, position: V3(-2.2, PY, 0), turns: 2, shaftLen: 7.6, shaftShift: 2.3 });
-      const runner = new B.TransformNode("runner", scene);
-      runner.parent = gen.rotor; runner.position.x = 4.3;
-      const rhub = B.MeshBuilder.CreateSphere("rhub", { diameter: 1.25, segments: 16 }, scene);
-      rhub.scaling.x = 1.3; rhub.material = M.darkSteel; rhub.parent = runner;
-      const rbMat = M.mat("runnerMat", { color: "#d9a441", metal: true });
-      for (let k = 0; k < 4; k++) {
-        const a = (k / 4) * TAU;
-        const bl = B.MeshBuilder.CreateBox("rb", { width: 0.9, height: 1.8, depth: 0.12 }, scene);
-        bl.bakeTransformIntoVertices(B.Matrix.RotationY(0.75).multiply(B.Matrix.Translation(0, 1.45, 0)).multiply(B.Matrix.RotationX(a)));
-        bl.material = rbMat; bl.parent = runner;
-        PP.info(bl, "러너 (수차 날개)", "선풍기 날개처럼 비스듬한 날개 4장. 흐르는 물이 날개를 밀어 돌린다. 물의 양에 따라 날개 각도를 바꿀 수 있다(카플란 수차).");
+      /* ── 단면(xy 다각형)을 z 로 밀어 만드는 도우미 (귀 자르기 삼각 분할) ── */
+      function earclip(poly) {
+        const idx = poly.map((_, i) => i), out = [];
+        const area = poly.reduce((a, p, i) => { const q = poly[(i + 1) % poly.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0);
+        const ccw = area > 0;
+        const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        const inside = (p, a, b, c) => { const d1 = cross(a, b, p), d2 = cross(b, c, p), d3 = cross(c, a, p); return ccw ? d1 >= 0 && d2 >= 0 && d3 >= 0 : d1 <= 0 && d2 <= 0 && d3 <= 0; };
+        let guard = 0;
+        while (idx.length > 3 && guard++ < 5000) {
+          let cut = false;
+          for (let i = 0; i < idx.length; i++) {
+            const ia = idx[(i + idx.length - 1) % idx.length], ib = idx[i], ic = idx[(i + 1) % idx.length];
+            const a = poly[ia], b = poly[ib], c = poly[ic];
+            const cr = cross(a, b, c);
+            if (ccw ? cr <= 1e-9 : cr >= -1e-9) continue;
+            if (idx.some((j) => j !== ia && j !== ib && j !== ic && inside(poly[j], a, b, c))) continue;
+            out.push(ia, ib, ic); idx.splice(i, 1); cut = true; break;
+          }
+          if (!cut) break;
+        }
+        if (idx.length === 3) out.push(idx[0], idx[1], idx[2]);
+        return out;
       }
-      const gv = B.MeshBuilder.CreateBox("gv", { width: 0.7, height: 0.95, depth: 0.06 }, scene);
+      function extrude(name, poly, z0, z1, mat, capMat) {
+        const pos = [], ind = [], uv = [], cap = [], ci = [], cuv = [];
+        const n = poly.length;
+        for (let i = 0; i < n; i++) {           // 옆면
+          const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % n], b = pos.length / 3, L = Math.hypot(x1 - x0, y1 - y0);
+          pos.push(x0, y0, z0, x1, y1, z0, x1, y1, z1, x0, y0, z1);
+          uv.push(0, z0, L, z0, L, z1, 0, z1);
+          ind.push(b, b + 1, b + 2, b, b + 2, b + 3);
+        }
+        const tri = earclip(poly);
+        for (const [zz, flip] of [[z0, false], [z1, true]]) {  // 양 끝 단면
+          const b = cap.length / 3;
+          for (const [x, y] of poly) { cap.push(x, y, zz); cuv.push(x, y); }
+          for (let k = 0; k < tri.length; k += 3) flip ? ci.push(b + tri[k], b + tri[k + 2], b + tri[k + 1]) : ci.push(b + tri[k], b + tri[k + 1], b + tri[k + 2]);
+        }
+        const mk = (nm, P, I, U, m) => { const me = new B.Mesh(nm, scene), vd = new B.VertexData(); vd.positions = P; vd.indices = I; vd.uvs = U; const nr = []; B.VertexData.ComputeNormals(P, I, nr); vd.normals = nr; vd.applyToMesh(me); me.material = m; return me; };
+        return { side: mk(name, pos, ind, uv, mat), cap: mk(name + "Cap", cap, ci, cuv, capMat || mat) };
+      }
+
+      /* ── 수로 모양: 반높이 h(x) — 바다 쪽 넓은 취수구 → 벌브 → 러너 목 → 흡출관 ── */
+      const prof = [[XS - 0.01, 4.4], [-8, 3.6], [-5, 3.0], [-1, 2.9], [1.6, 2.45], [3.6, 2.45], [7, 3.2], [XL + 0.01, 4.1]];
+      const hAt = (x) => { for (let i = 1; i < prof.length; i++) if (x <= prof[i][0]) { const [x0, h0] = prof[i - 1], [x1, h1] = prof[i]; return lerp(h0, h1, (x - x0) / (x1 - x0)); } return prof[prof.length - 1][1]; };
+      const xs = []; for (let x = XS; x <= XL + 1e-6; x += 0.5) xs.push(x);
+      const SHAFT = [-6.1, -4.3];                 // 0 호기 점검 수직갱 자리
+      const topPoly = (xa, xb) => { const p = [[xb, DECK]]; p.push([xa, DECK]); for (const x of xs) if (x >= xa - 1e-6 && x <= xb + 1e-6) p.push([x, PY + hAt(x)]); return p; };
+      const outline = () => {
+        const p = [[XS, Y0 - 3], [XL, Y0 - 3], [XL, DECK], [XS, DECK]];
+        return p;
+      };
+      const botPoly = () => { const p = [[XS, Y0 - 3], [XL, Y0 - 3]]; for (let i = xs.length - 1; i >= 0; i--) p.push([xs[i], PY - hAt(xs[i])]); return p; };
+
+      /* ── 발전동 콘크리트 ── */
+      const sideParts = [], capParts = [];
+      const add = (e) => { sideParts.push(e.side); capParts.push(e.cap); };
+      let frontPier;
+      for (let i = 0; i <= NU; i++) {
+        const zc = bayZ(i) - BW / 2;            // 칸막이 중심
+        const e = extrude("pier", outline(), zc - PT / 2, zc + PT / 2, conMat, conMat);
+        if (i === 0) frontPier = e; else add(e);
+      }
+      for (let i = 0; i < NU; i++) {
+        const z0 = bayZ(i) - BW / 2 + PT / 2, z1 = bayZ(i) + BW / 2 - PT / 2;
+        if (i === 0) {
+          add(extrude("top", topPoly(XS, SHAFT[0]), z0, z1, conMat, cutMat));
+          add(extrude("top", topPoly(SHAFT[1], XL), z0, z1, conMat, cutMat));
+        } else add(extrude("top", topPoly(XS, XL), z0, z1, conMat, cutMat));
+        add(extrude("bot", botPoly(), z0, z1, conMat, cutMat));
+      }
+      const phSide = B.Mesh.MergeMeshes(sideParts, true, true);
+      const phCap = B.Mesh.MergeMeshes(capParts, true, true);
+      phSide.material = conMat; phCap.material = cutMat;
+      const frontMesh = B.Mesh.MergeMeshes([frontPier.side, frontPier.cap], true, true);
+      frontMesh.material = conMat; frontMesh.isVisible = false;
+      ctx.shells.push({ shell: phSide, cut: frontMesh, fullMat: conMat });
+      PP.info(phSide, "발전동", "수차·발전기 10 대가 나란히 들어 있는 철근 콘크리트 구조물. 바다 쪽(왼쪽)에서 호수 쪽(오른쪽)으로 물이 지나는 수로가 호기마다 하나씩 뚫려 있다. 맨 앞 1 호기의 옆벽을 잘라 수로의 단면을 보이게 했다.");
+      PP.info(phCap, "발전동 단면 (콘크리트)", "잘라 낸 면. 두꺼운 철근 콘크리트가 수로를 감싸고, 위로는 차가 다니는 상판까지 이어진다. 수로 위아래의 콘크리트 무게가 물의 압력과 부력을 버틴다.");
+
+      /* ── 0 호기 상세: 벌브 · 발전기 · 수직갱 · 안내 날개 · 러너 · 흡출관 ── */
+      const bulbMat = M.mat("bulbMat", { color: "#5f86a8", metal: true, double: true });
+      const bulbProf = [[-10.2, 0.12], [-9.8, 0.85], [-9.1, 1.4], [-8, 1.75], [-1.2, 1.75], [0.3, 1.35], [1.3, 0.75]];
+      const bulb = PP.makeShell(ctx, "bulb", { profile: bulbProf, thickness: 0.08, gap: PP.GAP_H, mat: bulbMat, tess: 64 });
+      bulb.node.position.set(0, PY, 0);
+      PP.info(bulb.node, "벌브 (전구 모양 통)", "물속에 잠긴 지름 8 m 남짓의 강철 통. 안에 발전기가 들어 있고, 물이 이 통을 감싸고 매끄럽게 흘러 뒤쪽 러너로 간다. 앞을 잘라 발전기를 보이게 했다.");
+      const gen = PP.makeGenerator(ctx, { length: 3.4, radius: 1.5, poles: 8, position: V3(-4.6, PY, 0), turns: 2, shaftLen: 9.6, shaftShift: 3.4 });
+      // 수직갱(점검 통로) + 사다리
+      const shaft = PP.makeShell(ctx, "accessShaft", { profile: [[PY + 1.6, 0.85], [DECK + 0.4, 0.85]], thickness: 0.06, gap: PP.GAP_V, mat: M.mat("shaftMat", { color: "#8fa3b5", metal: true, double: true }) });
+      shaft.node.rotation.z = Math.PI / 2; shaft.node.position.set(-5.2, 0, 0);
+      const ladder = [];
+      for (const dz of [-0.28, 0.28]) { const r = B.MeshBuilder.CreateBox("lr", { width: 0.05, height: DECK - PY - 1.6, depth: 0.05 }, scene); r.position.set(-5.75, (DECK + PY + 1.6) / 2, dz); ladder.push(r); }
+      for (let y = PY + 2; y < DECK; y += 0.45) { const r = B.MeshBuilder.CreateBox("rung", { width: 0.05, height: 0.04, depth: 0.56 }, scene); r.position.set(-5.75, y, 0); ladder.push(r); }
+      const lad = B.Mesh.MergeMeshes(ladder, true); lad.material = M.mat("ladderMat", { color: "#e8b21c", metal: true });
+      PP.info(shaft.node, "점검 수직갱", "상판에서 벌브 안까지 내려가는 통로. 정비하는 사람이 사다리로 내려가 발전기를 살핀다. 벌브를 받치는 기둥 역할도 한다.");
+      PP.info(lad, "점검 수직갱", "상판에서 벌브 안까지 내려가는 통로. 정비하는 사람이 사다리로 내려가 발전기를 살핀다.");
+      const strutB = B.MeshBuilder.CreateBox("strutBot", { width: 3.6, height: hAt(-4) - 1.7, depth: 0.5 }, scene);
+      strutB.position.set(-4.6, PY - 1.7 - (hAt(-4) - 1.7) / 2, 0); strutB.material = bulbMat;
+      PP.info(strutB, "벌브 받침", "벌브를 아래 바닥에 고정하는 유선형 기둥.");
+      // 안내 날개(원뿔 모양으로 둘러선 16 장)
+      const gv = B.MeshBuilder.CreateBox("wicket", { width: 0.75, height: 0.9, depth: 0.05 }, scene);
       gv.material = M.bladeStat;
-      for (let k = 0; k < 14; k++) gv.thinInstanceAdd(B.Matrix.RotationY(-0.5).multiply(B.Matrix.Translation(1.0, 1.95, 0)).multiply(B.Matrix.RotationX((k / 14) * TAU)).multiply(B.Matrix.Translation(0, PY, 0)));
-      PP.info(gv, "안내 날개", "물이 러너에 알맞은 방향으로 들어가게 비틀어 주고, 열고 닫아 흐르는 물의 양을 조절한다.");
-
-      /* 바다와 호수 (수위가 변하는 물 덩어리) */
-      const sea = PP.makeWater(ctx, { x0: -66, x1: -5, z0: -4, z1: 34, nx: 160, nz: 100, deep: "#08385a", shallow: "#1f86aa", alpha: 0.86, crestFoam: 0.6, shore: [-5, 1.4, -5, 0] });
-      PP.makeWaterSkirt(ctx, sea, { p0: [-66, -4], p1: [-5, -4], bottom: Y0, n: 220, alpha: 0.6, murk: 0.11 });
-      PP.makeWaterSkirt(ctx, sea, { p0: [-66, 34], p1: [-66, -4], bottom: Y0, n: 100, alpha: 0.6, murk: 0.11 });
-      const lake = PP.makeWater(ctx, { x0: 5, x1: 66, z0: -4, z1: 34, nx: 160, nz: 100, deep: "#0a4648", shallow: "#27a094", alpha: 0.86, crestFoam: 0.4 });
-      PP.makeWaterSkirt(ctx, lake, { p0: [5, -4], p1: [66, -4], bottom: Y0, n: 220, alpha: 0.6, murk: 0.13 });
-      PP.makeWaterSkirt(ctx, lake, { p0: [66, -4], p1: [66, 34], bottom: Y0, n: 100, alpha: 0.6, murk: 0.13 });
-      sea.setWaves([
-        { dir: [1, 0.15], A: 0.32, L: 9, T: 3.2 }, { dir: [0.8, -0.6], A: 0.16, L: 5, T: 2.3, phase: 1 },
-        { dir: [0.4, 1], A: 0.1, L: 3, T: 1.7, phase: 2.5 }, { dir: [1, -0.2], A: 0.06, L: 1.9, T: 1.25, phase: 4 },
-        { dir: [-0.3, 1], A: 0.04, L: 1.3, T: 1.0, phase: 0.7 },
-      ]);
-      lake.setWaves([
-        { dir: [1, 0.3], A: 0.12, L: 6, T: 2.6 }, { dir: [0.5, -1], A: 0.07, L: 3.2, T: 1.8, phase: 1.5 },
-        { dir: [-0.6, 0.8], A: 0.04, L: 1.8, T: 1.3, phase: 3 }, { dir: [1, -0.1], A: 0.03, L: 1.2, T: 1.0, phase: 5 },
-      ]);
-      for (const w of [sea, lake]) w.mesh.isPickable = true;
-      PP.info(sea.mesh, "바다", "밀물과 썰물로 수위가 오르내린다. 앞면은 바다를 잘라 낸 단면이다.");
-      PP.info(lake.mesh, "호수", "방조제로 막은 호수. 밀물 발전식은 호수를 낮게 두고 바닷물을 받아들이며 발전하고, 썰물 발전식은 호수를 높게 채워 두었다가 바다로 내보내며 발전한다.");
-
-      /* 배수 수문 */
-      const gate = B.MeshBuilder.CreateBox("gate", { width: 0.8, height: 14, depth: 7.6 }, scene);
-      gate.material = M.mat("gateMat", { color: "#c0392b", spec: 0.3 });
-      PP.info(gate, "수문", "수차를 거치지 않고 물을 빠르게 옮기는 문. 밀물 발전식은 썰물 때 호수 물을 바다로 내보내고(배수), 썰물 발전식은 밀물 때 바닷물을 호수에 채운다.");
-      const sluiceFlow = new PP.Flow(ctx, { path: [V3(14, -7.5, 17), V3(-14, -7.5, 17)], count: 90, size: 0.3, color: "#7fe0ff", spread: 2.6, speed: 6 });
-
-      /* 물 알갱이 (수로) */
+      for (let k = 0; k < 16; k++) gv.thinInstanceAdd(B.Matrix.RotationY(-0.55).multiply(B.Matrix.RotationZ(-0.45)).multiply(B.Matrix.Translation(0.9, 1.75, 0)).multiply(B.Matrix.RotationX((k / 16) * TAU)).multiply(B.Matrix.Translation(0, PY, 0)));
+      const gvRing = B.MeshBuilder.CreateTorus("gvRing", { diameter: 5.2, thickness: 0.14, tessellation: 48 }, scene);
+      gvRing.rotation.z = Math.PI / 2; gvRing.position.set(1.0, PY, 0); gvRing.material = M.darkSteel;
+      PP.info(gv, "안내 날개 (위킷 게이트)", "러너 앞에서 원뿔 모양으로 둘러선 16 장의 날개. 각도를 바꿔 물이 러너에 비스듬히 들어가게 하고, 닫으면 물을 막아 수차를 세운다.");
+      // 러너: 비틀린 카플란 날개 4 장 + 허브
+      const runner = new B.TransformNode("runner", scene);
+      runner.parent = gen.rotor; runner.position.x = 2.6 - -4.6;
+      const rhub = B.MeshBuilder.CreateSphere("rhub", { diameter: 1.45, segments: 24 }, scene);
+      rhub.scaling.x = 1.25; rhub.material = M.darkSteel; rhub.parent = runner;
+      const cone = B.MeshBuilder.CreateCylinder("rcone", { height: 1.6, diameterTop: 0, diameterBottom: 1.3, tessellation: 24 }, scene);
+      cone.rotation.z = -Math.PI / 2; cone.position.x = 1.2; cone.material = M.darkSteel; cone.parent = runner;
+      const rbMat = M.mat("runnerMat", { color: "#d9a441", metal: true, double: true });
+      const bladePaths = [];
+      for (let i = 0; i <= 10; i++) {
+        const r = lerp(0.68, 2.3, i / 10), chord = lerp(1.15, 1.6, i / 10), beta = lerp(0.95, 0.5, i / 10), th = lerp(0.12, 0.04, i / 10);
+        const loop = [];
+        for (let k = 0; k < 24; k++) {
+          const u = (k / 24) * TAU, sC = Math.cos(u), sT = Math.sin(u) * th * (1 - 0.6 * sC * sC);
+          const ax = -sC * (chord / 2) * Math.sin(beta) + sT * Math.cos(beta), tg = sC * (chord / 2) * Math.cos(beta) + sT * Math.sin(beta);
+          const f = tg / r;
+          loop.push(V3(ax, r * Math.cos(f), r * Math.sin(f)));
+        }
+        bladePaths.push(loop);
+      }
+      for (let k = 0; k < 4; k++) {
+        const bl = B.MeshBuilder.CreateRibbon("kaplan", { pathArray: bladePaths, closePath: true, sideOrientation: B.Mesh.DOUBLESIDE }, scene);
+        bl.rotation.x = (k / 4) * TAU; bl.material = rbMat; bl.parent = runner;
+        PP.info(bl, "러너 (카플란 수차 날개)", "선풍기 날개처럼 비틀린 날개 4 장. 물의 흐름이 날개를 밀어 돌린다. 물의 양과 낙차에 따라 날개 각도를 바꿀 수 있어 효율이 높다. 실제 지름은 7.5 m.");
+      }
+      // 수로 속 물 (0 호기): 반투명 물 덩어리 + 흐르는 알갱이
+      const waterPoly = []; for (const x of xs) waterPoly.push([x, PY + hAt(x) - 0.02]); for (let i = xs.length - 1; i >= 0; i--) waterPoly.push([xs[i], PY - hAt(xs[i]) + 0.02]);
+      const pw = extrude("passWater", waterPoly, -BW / 2 + PT / 2 + 0.02, BW / 2 - PT / 2 - 0.02, M.mat("passWaterMat", { color: "#2f8fc8", alpha: 0.2 }), M.mat("passWaterCap", { color: "#3aa0d8", alpha: 0.22 }));
+      for (const m of [pw.side, pw.cap]) { m.isPickable = false; m.metadata = { noShadow: true, noOcclude: true }; }
+      let flowSign = 1;
       const flow = new PP.Flow(ctx, {
-        count: 260, size: 0.2, color: "#bff0ff",
+        count: 320, size: 0.17, color: "#c9f2ff",
         fn: (u, sd, out) => {
-          const x = lerp(-16, 16, u);
-          const wall = x < -9 ? 3.6 + (-9 - x) * 0.2 : x < -5.5 ? lerp(3.6, 2.6, (x + 9) / 3.5) : x < 5.5 ? 2.6 : x < 9 ? lerp(2.6, 3.2, (x - 5.5) / 3.5) : 3.2 + (x - 9) * 0.3;
-          const inner = x > -5.6 && x < 1.25 ? 1.55 : x > 1.25 && x < 3.2 ? 0.75 : 0.1;
-          const r = inner + (wall - 0.15 - inner) * (0.1 + 0.85 * sd.a);
-          const swirl = x > 2.3 ? (x - 2.3) * 0.35 : 0;
-          const f = sd.b * TAU + swirl;
-          out.set(x, PY + r * Math.cos(f), r * Math.sin(f));
-          return out;
+          const x = lerp(XS - 4, XL + 4, u), h = hAt(clamp(x, XS, XL)) - 0.25;
+          let y = PY + (sd.a * 2 - 1) * h, z = (sd.c * 2 - 1) * (BW / 2 - PT / 2 - 0.25);
+          const dx = x - -4.6; if (Math.abs(dx) < 5.8 && Math.hypot(y - PY, z) < 1.9) { const k = 1.95 / Math.max(0.01, Math.hypot(y - PY, z)); y = PY + (y - PY) * k; z *= k; }
+          if (x > 2.4) { const sw = (x - 2.4) * 0.5 * flowSign, yy = y - PY; y = PY + yy * Math.cos(sw) - z * Math.sin(sw); z = yy * Math.sin(sw) + z * Math.cos(sw); }
+          out.set(x, y, clamp(z, -2.3, 2.3)); return out;
         },
       });
-      flow.fnLen = 32;
+      flow.fnLen = XL - XS + 8;
+      // 다른 호기: 같은 벌브 · 러너를 단순하게 (반투명 보기에서 보임)
+      const simpleBulb = B.MeshBuilder.CreateLathe("sBulb", { shape: bulbProf.map(([x, r]) => V3(r, x, 0)), tessellation: 24 }, scene);
+      simpleBulb.rotation.z = -Math.PI / 2; simpleBulb.bakeCurrentTransformIntoVertices(); simpleBulb.material = bulbMat;
+      const otherRunners = [];
+      for (let i = 1; i < NU; i++) {
+        const b = simpleBulb.createInstance("bulb" + i); b.position.set(0, PY, bayZ(i));
+        const r = new B.TransformNode("runner" + i, scene); r.position.set(2.6, PY, bayZ(i));
+        const h = rhub.clone("rh" + i); h.parent = r; h.position.set(0, 0, 0);
+        otherRunners.push(r);
+      }
+      simpleBulb.position.set(0, -200, 0);
 
-      ctx.label("바다", V3(-22, 9, -4), { cls: "cool big" });
-      ctx.label("호수", V3(22, 9, -4), { cls: "big" });
-      const seaTag = ctx.label("", V3(-22, 0, -4), { cls: "val" });
-      const lakeTag = ctx.label("", V3(22, 0, -4), { cls: "val" });
-      ctx.label("벌브 (속에 발전기)", V3(-3, PY + 1.6, -1.2));
-      ctx.label("러너", V3(2.1, PY - 2.2, -1.2), { cls: "val" });
-      ctx.label("안내 날개", V3(1.0, PY + 2.4, -1.3));
-      ctx.label("수문", V3(0, 10.5, 17));
-      const stateTag = ctx.label("", V3(0, 13.5, -4), { cls: "big" });
+      /* ── 취수구 스크린 · 수문 홈 · 흡출관 출구 ── */
+      const rack = B.MeshBuilder.CreateBox("rackBar", { width: 0.12, height: 2 * hAt(XS) + 0.6, depth: 0.07 }, scene);
+      rack.material = M.mat("rackMat", { color: "#4a5560", metal: true });
+      for (let i = 0; i < NU; i++) for (let k = 0; k < 13; k++) rack.thinInstanceAdd(B.Matrix.Translation(XS - 0.6, PY, bayZ(i) - BW / 2 + PT / 2 + 0.2 + k * 0.36));
+      const rackH = B.MeshBuilder.CreateBox("rackRail", { width: 0.16, height: 0.16, depth: NU * BW }, scene);
+      rackH.material = rack.material;
+      for (const dy of [-3, 0, 3]) rackH.thinInstanceAdd(B.Matrix.Translation(XS - 0.62, PY + dy, bayZ(NU - 1) / 2));
+      PP.info(rack, "취수구 스크린", "바다 쪽 입구에 세운 쇠창살. 떠다니는 쓰레기나 해초, 물고기가 수차로 빨려 들어가지 않게 막는다.");
+      const slot = B.MeshBuilder.CreateBox("slot", { width: 0.5, height: DECK - Y0 + 1, depth: 0.45 }, scene);
+      slot.material = M.darkSteel;
+      for (let i = 0; i <= NU; i++) for (const x of [XS + 0.6, XL - 0.6]) slot.thinInstanceAdd(B.Matrix.Translation(x, (DECK + Y0) / 2, bayZ(i) - BW / 2));
+      PP.info(slot, "수문 홈", "정비할 때 수로 앞뒤를 막는 강철 문(스톱로그)을 끼워 내리는 홈.");
+
+      /* ── 상판: 도로 · 난간 · 정비용 갠트리 크레인 · 변압기 · 점검 해치 ── */
+      const deckTop = B.MeshBuilder.CreateBox("deckRoad", { width: XL - XS - 2, height: 0.08, depth: PH_Z1 - ZF }, scene);
+      deckTop.position.set(4, DECK + 0.04, (ZF + PH_Z1) / 2); deckTop.material = roadMat; deckTop.isPickable = false;
+      const rail = [];
+      for (const x of [XS + 0.2, XL - 0.2]) {
+        const r = B.MeshBuilder.CreateBox("rail", { width: 0.06, height: 0.06, depth: PH_Z1 - ZF }, scene); r.position.set(x, DECK + 1.1, (ZF + PH_Z1) / 2); rail.push(r);
+        for (let z = ZF; z <= PH_Z1; z += 2) { const p = B.MeshBuilder.CreateBox("post", { width: 0.06, height: 1.1, depth: 0.06 }, scene); p.position.set(x, DECK + 0.55, z); rail.push(p); }
+      }
+      const rails = B.Mesh.MergeMeshes(rail, true); rails.material = M.steel; rails.isPickable = false;
+      for (let i = 0; i < NU; i++) {
+        const hc = B.MeshBuilder.CreateBox("hatch", { width: 3.2, height: 0.14, depth: BW - 1.6 }, scene);
+        hc.position.set(-5.2 + (i === 0 ? 100 : 0), DECK + 0.07, bayZ(i)); hc.material = steelBlue;
+        if (i === 0) hc.dispose(); else PP.info(hc, "점검 해치", "아래 수직갱과 벌브로 내려가는 덮개.");
+      }
+      // 갠트리 크레인 (스톱로그·발전기 부품을 들어 올림)
+      const gz = bayZ(3);
+      const gp = [];
+      for (const x of [XS + 1.2, XL - 1.2]) for (const dz of [-1.6, 1.6]) { const l = B.MeshBuilder.CreateBox("gLeg", { width: 0.5, height: 9, depth: 0.5 }, scene); l.position.set(x, DECK + 4.5, gz + dz); gp.push(l); }
+      for (const dz of [-1.6, 1.6]) { const b = B.MeshBuilder.CreateBox("gBeam", { width: XL - XS - 1.4, height: 0.9, depth: 0.6 }, scene); b.position.set(0, DECK + 9.2, gz + dz); gp.push(b); }
+      for (const x of [XS + 1.2, XL - 1.2]) { const b = B.MeshBuilder.CreateBox("gTie", { width: 0.4, height: 0.4, depth: 3.6 }, scene); b.position.set(x, DECK + 1.2, gz); gp.push(b); }
+      const gantry = B.Mesh.MergeMeshes(gp, true); gantry.material = yellow;
+      const trolley = B.MeshBuilder.CreateBox("trolley", { width: 2.2, height: 1.2, depth: 3.8 }, scene); trolley.position.set(-3, DECK + 10.2, gz); trolley.material = M.mat("trolleyMat", { color: "#c9d0d6", spec: 0.3 });
+      const hook = B.MeshBuilder.CreateBox("hookLine", { width: 0.05, height: 4, depth: 0.05 }, scene); hook.position.set(-3, DECK + 7.6, gz); hook.material = M.darkSteel;
+      for (const x of [XS + 1.2, XL - 1.2]) { const cr = B.MeshBuilder.CreateBox("craneRail", { width: 0.25, height: 0.15, depth: PH_Z1 - ZF }, scene); cr.position.set(x, DECK + 0.08, (ZF + PH_Z1) / 2); cr.material = M.darkSteel; }
+      PP.info(gantry, "갠트리 크레인", "상판 위 레일을 따라 움직이는 대형 크레인. 수로를 막는 스톱로그를 내리거나, 수직갱으로 발전기 부품을 들어 올려 정비한다.");
+      // 변압기 (호수 쪽 상판)
+      const trMat = M.mat("trafoMat", { color: "#6f8a6a", spec: 0.25 });
+      for (let i = 0; i < NU; i += 2) {
+        const tr = B.MeshBuilder.CreateBox("unitTrafo", { width: 2.2, height: 2.4, depth: 2.6 }, scene);
+        tr.position.set(XL - 3, DECK + 1.2, bayZ(i) + BW / 2); tr.material = trMat;
+        for (let k = 0; k < 3; k++) { const bu = B.MeshBuilder.CreateCylinder("bush", { height: 0.9, diameterTop: 0.1, diameterBottom: 0.22 }, scene); bu.position.set(XL - 3, DECK + 2.85, bayZ(i) + BW / 2 - 0.8 + k * 0.8); bu.material = M.mat("porcelain", { color: "#7a4a32", spec: 0.6 }); }
+        PP.info(tr, "주변압기", "발전기 두 대씩의 전기를 높은 전압으로 올려 송전선으로 보낸다.");
+      }
+
+      /* ── 제어동 (발전동과 수문 사이) ── */
+      const winTex = new B.DynamicTexture("winTex", { width: 512, height: 256 }, scene, true);
+      { const g = winTex.getContext(); g.fillStyle = "#e6e8ea"; g.fillRect(0, 0, 512, 256);
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 10; c++) { const gr = g.createLinearGradient(0, 20 + r * 80, 0, 70 + r * 80); gr.addColorStop(0, "#5c86a8"); gr.addColorStop(1, "#28465f"); g.fillStyle = gr; g.fillRect(14 + c * 50, 20 + r * 80, 38, 50); }
+        winTex.update(); }
+      const bldM = M.mat("bldMat", { color: "#ffffff", spec: 0.2 }); bldM.diffuseTexture = winTex;
+      const bld = B.MeshBuilder.CreateBox("control", { width: 16, height: 10, depth: 8 }, scene);
+      bld.position.set(2, DECK + 5, PH_Z1 + 4.5); bld.material = bldM;
+      const roof = B.MeshBuilder.CreateBox("ctrlRoof", { width: 16.6, height: 0.5, depth: 8.6 }, scene); roof.position.set(2, DECK + 10.25, PH_Z1 + 4.5); roof.material = M.mat("roofMat", { color: "#4c6b85", spec: 0.3 });
+      const below = B.MeshBuilder.CreateBox("ctrlBase", { width: XL - XS, height: DECK - Y0, depth: 9 }, scene); below.position.set(0, (DECK + Y0) / 2, PH_Z1 + 4.5); below.material = conMat;
+      PP.info(bld, "제어동", "밀물·썰물의 높이를 예측해 수차와 수문을 언제 열고 닫을지 정하고, 발전기 10 대를 감시·조종하는 건물.");
+
+      /* ── 배수 수문 8 문: 교각 · 권양탑 · 강철 수문 · 다리 ── */
+      const spParts = [];
+      for (let i = 0; i <= NS; i++) {
+        const zc = SL_Z0 + i * (SW + SPT) + SPT / 2;
+        const p = B.MeshBuilder.CreateBox("slPier", { width: 15, height: DECK + 9 - Y0, depth: SPT }, scene); p.position.set(0, (DECK + 9 + Y0) / 2, zc); spParts.push(p);
+        const nose = B.MeshBuilder.CreateCylinder("pierNose", { height: DECK - Y0, diameter: SPT, tessellation: 20 }, scene); nose.position.set(-7.5, (DECK + Y0) / 2, zc); spParts.push(nose);
+      }
+      const sill = B.MeshBuilder.CreateBox("slSill", { width: 15, height: 4, depth: SL_Z1 - SL_Z0 }, scene); sill.position.set(0, Y0 + 2, (SL_Z0 + SL_Z1) / 2); spParts.push(sill);
+      const slab = B.MeshBuilder.CreateBox("slDeck", { width: 6, height: 0.9, depth: SL_Z1 - SL_Z0 }, scene); slab.position.set(4.5, DECK - 0.45, (SL_Z0 + SL_Z1) / 2); spParts.push(slab);
+      const hoistBridge = B.MeshBuilder.CreateBox("hoistBridge", { width: 3.4, height: 1.4, depth: SL_Z1 - SL_Z0 }, scene); hoistBridge.position.set(-2.5, DECK + 9.4, (SL_Z0 + SL_Z1) / 2); spParts.push(hoistBridge);
+      const sluiceCon = B.Mesh.MergeMeshes(spParts, true); sluiceCon.material = conMat;
+      PP.info(sluiceCon, "배수 수문 (8 문)", "수차를 거치지 않고 많은 물을 빠르게 옮기는 문. 시화호에는 폭 15 m 짜리 수문 8 개가 있다. 위의 권양기가 무거운 강철 문을 들어 올린다.");
+      const gateM = M.mat("gateMat", { color: "#2f6fa8", metal: true });
+      const gateBase = B.MeshBuilder.CreateBox("gate", { width: 0.9, height: DECK - Y0 - 3.5, depth: SW + 0.4 }, scene); gateBase.material = gateM;
+      const ribs = B.MeshBuilder.CreateBox("gateRib", { width: 1.2, height: 0.25, depth: SW + 0.4 }, scene); ribs.material = M.darkSteel;
+      const gates = [];
+      for (let i = 0; i < NS; i++) {
+        const g = new B.TransformNode("gateNode" + i, scene); g.position.set(-2.5, 0, slZ(i));
+        const gi = gateBase.createInstance("g" + i); gi.parent = g; gi.position.y = (DECK - Y0 - 3.5) / 2 + Y0 + 4;
+        for (let k = 0; k < 6; k++) { const ri = ribs.createInstance("r" + i + k); ri.parent = g; ri.position.y = Y0 + 5 + k * 3.6; }
+        const hh = B.MeshBuilder.CreateBox("hoistHouse", { width: 3, height: 2.2, depth: SW * 0.7 }, scene); hh.position.set(-2.5, DECK + 11.2, slZ(i)); hh.material = M.mat("hoistMat", { color: "#d9dde1", spec: 0.3 });
+        PP.info(hh, "권양기", "강철 수문을 쇠줄로 감아 올리고 내리는 기계실.");
+        gates.push({ g });
+      }
+      gateBase.position.y = -300; ribs.position.y = -300;
+      PP.info(gateBase, "강철 수문", "높이 십수 m 의 강철 문. 평소에는 닫혀 있다가 수문을 열 때 위로 들어 올려진다.");
+      const slFlows = [];
+      for (let i = 0; i < NS; i++) slFlows.push(new PP.Flow(ctx, { path: [V3(-16, Y0 + 7, slZ(i)), V3(16, Y0 + 7, slZ(i))], count: 46, size: 0.3, color: "#c9f2ff", spread: 2.8, speed: 7 }));
+
+      /* ── 방조제: 사석 경사면 + 도로 ── */
+      const embPoly = [[-30, Y0 - 1], [30, Y0 - 1], [7, DECK - 0.5], [-7, DECK - 0.5]];
+      const emb1 = extrude("embankment", embPoly, PH_Z1 + 9, SL_Z0, rockMat, rockMat);
+      const emb2 = extrude("embankment", embPoly, SL_Z1, WALL_Z1, rockMat, rockMat);
+      const emb = B.Mesh.MergeMeshes([emb1.side, emb1.cap, emb2.side, emb2.cap], true, true); emb.material = rockMat;
+      PP.info(emb, "방조제", "바다와 호수를 가르는 길이 12.7 km 의 둑. 큰 돌(사석)을 쌓고 겉을 무거운 돌로 덮어 파도를 견딘다. 위로는 도로가 지난다.");
+      const armor = B.MeshBuilder.CreatePolyhedron("armor", { type: 2, size: 1 }, scene); armor.material = rockMat;
+      for (let k = 0; k < 900; k++) {
+        const z = lerp(SL_Z1 + 2, WALL_Z1 - 2, Math.random()), side = Math.random() < 0.6 ? -1 : 1, t = Math.random();
+        const y = lerp(Y0, DECK - 1.2, t), x = side * lerp(30, 7, t) + side * 0.3, sc = 0.8 + Math.random() * 1.3;
+        armor.thinInstanceAdd(B.Matrix.Scaling(sc * 1.3, sc * 0.8, sc).multiply(B.Matrix.RotationYawPitchRoll(Math.random() * 6, Math.random() * 6, Math.random() * 6)).multiply(B.Matrix.Translation(x, y, z)));
+      }
+      armor.isPickable = false;
+      const road = B.MeshBuilder.CreateBox("road", { width: 12, height: 0.12, depth: WALL_Z1 - SL_Z1 }, scene);
+      road.position.set(0, DECK - 0.44, (SL_Z1 + WALL_Z1) / 2); road.material = roadMat; road.isPickable = false;
+      const lineM = M.mat("laneMat", { color: "#f2f2f2", spec: 0.1 });
+      const lane = B.MeshBuilder.CreateBox("lane", { width: 0.15, height: 0.02, depth: 3 }, scene); lane.material = lineM; lane.isPickable = false;
+      for (let z = SL_Z1 + 2; z < WALL_Z1; z += 7) lane.thinInstanceAdd(B.Matrix.Translation(0, DECK - 0.37, z));
+      const lamp = B.MeshBuilder.CreateCylinder("lampPost", { height: 6, diameter: 0.14 }, scene); lamp.material = M.steel; lamp.isPickable = false;
+      for (let z = SL_Z1 + 6; z < WALL_Z1; z += 24) for (const x of [-5.6, 5.6]) lamp.thinInstanceAdd(B.Matrix.Translation(x, DECK + 2.5, z));
+      // 먼 섬과 호숫가 언덕 (둥근 언덕 + 풀밭 무늬)
+      const hillTex = speck("hillTex", "#7f9a66", 6000, (v) => `rgba(${80 + v * 60},${110 + v * 60},${55 + v * 35},.45)`);
+      hillTex.uScale = hillTex.vScale = 6;
+      const land = M.mat("farLand", { color: "#ffffff", spec: 0.02 }); land.diffuseTexture = hillTex;
+      for (const [x, z, w, d, h] of [[-170, 330, 150, 90, 26], [-110, 470, 120, 80, 18], [190, 300, 170, 140, 20], [150, 470, 220, 120, 14], [-230, 160, 70, 70, 30], [230, 120, 90, 220, 12]]) {
+        const hl = B.MeshBuilder.CreateSphere("hill", { segments: 24, diameterX: w, diameterY: (h - Y0) * 2, diameterZ: d }, scene);
+        hl.position.set(x, Y0, z); hl.material = land; hl.isPickable = false;
+      }
+      /* ── 바다와 호수 ── */
+      const SEA_X0 = -230, LAKE_X1 = 230, WZ1 = WALL_Z1;
+      const sea = PP.makeWater(ctx, { x0: SEA_X0, x1: XS, z0: ZF - PT / 2, z1: WZ1, nx: 220, nz: 260, deep: "#08385a", shallow: "#1f86aa", alpha: 0.9, crestFoam: 0.6, shore: [XS - 0.2, 1.6, XS - 0.2, 0] });
+      PP.makeWaterSkirt(ctx, sea, { p0: [SEA_X0, ZF - PT / 2], p1: [XS, ZF - PT / 2], bottom: Y0, n: 260, alpha: 0.62, murk: 0.1 });
+      const lake = PP.makeWater(ctx, { x0: XL, x1: LAKE_X1, z0: ZF - PT / 2, z1: WZ1, nx: 220, nz: 260, deep: "#0a4648", shallow: "#27a094", alpha: 0.9, crestFoam: 0.4, shore: [-XL - 0.2, 1.4, -XL - 0.2, 0], shoreAxis: [-1, 0] });
+      PP.makeWaterSkirt(ctx, lake, { p0: [XL, ZF - PT / 2], p1: [LAKE_X1, ZF - PT / 2], bottom: Y0, n: 260, alpha: 0.62, murk: 0.12 });
+      sea.setWaves([
+        { dir: [1, 0.15], A: 0.42, L: 14, T: 4.2 }, { dir: [0.8, -0.6], A: 0.2, L: 7, T: 2.9, phase: 1 },
+        { dir: [0.4, 1], A: 0.12, L: 4, T: 2.1, phase: 2.5 }, { dir: [1, -0.2], A: 0.07, L: 2.4, T: 1.5, phase: 4 },
+        { dir: [-0.3, 1], A: 0.04, L: 1.5, T: 1.1, phase: 0.7 },
+      ]);
+      lake.setWaves([
+        { dir: [1, 0.3], A: 0.14, L: 8, T: 3 }, { dir: [0.5, -1], A: 0.08, L: 4, T: 2.1, phase: 1.5 },
+        { dir: [-0.6, 0.8], A: 0.05, L: 2.2, T: 1.5, phase: 3 }, { dir: [1, -0.1], A: 0.03, L: 1.3, T: 1.05, phase: 5 },
+      ]);
+      for (const w of [sea, lake]) w.mesh.isPickable = true;
+      PP.info(sea.mesh, "바다 (서해)", "하루에 두 번 밀물과 썰물로 수위가 크게 오르내린다. 시화호 앞바다의 조차는 평균 5.6 m, 사리 때는 7.8 m 에 이른다.");
+      PP.info(lake.mesh, "호수 (시화호)", "방조제로 막은 호수. 밀물 발전식은 호수를 낮게 두고 바닷물을 받아들이며 발전하고, 썰물 발전식은 호수를 높게 채워 두었다가 바다로 내보내며 발전한다.");
+      const bed = B.MeshBuilder.CreateBox("seabed", { width: LAKE_X1 - SEA_X0, height: 2, depth: WZ1 - ZF + 4 }, scene);
+      bed.position.set(0, Y0 - 1, (ZF + WZ1) / 2); bed.material = M.sand; bed.isPickable = false;
+
+      /* ── 달: 밀물·썰물을 일으키는 천체 ── */
+      const moon = B.MeshBuilder.CreateSphere("moon", { diameter: 16, segments: 32 }, scene);
+      const moonTex = speck("moonTex", "#e9e6dc", 400, (v) => `rgba(${150 + v * 60},${148 + v * 58},${140 + v * 55},.6)`);
+      const mm = M.mat("moonMat", { color: "#ffffff", spec: 0.02 }); mm.diffuseTexture = moonTex; mm.emissiveColor = new B.Color3(0.55, 0.55, 0.52);
+      moon.material = mm; moon.isPickable = true;
+      PP.info(moon, "달", "달의 인력이 지구의 바닷물을 끌어당겨 달 쪽과 그 반대쪽 바다가 부풀어 오른다. 지구가 하루에 한 바퀴 도는 동안 두 번 밀물, 두 번 썰물이 된다. 화면에서는 달이 높이 뜰 때 밀물이 되도록 단순하게 보였다.");
+
+      /* ── 이름표 ── */
+      ctx.label("바다 (서해)", V3(-60, 6, ZF), { cls: "cool big" });
+      ctx.label("호수 (시화호)", V3(60, 6, ZF), { cls: "big" });
+      const seaTag = ctx.label("", V3(-30, 0, ZF), { cls: "val" });
+      const lakeTag = ctx.label("", V3(30, 0, ZF), { cls: "val" });
+      ctx.label("벌브 (속에 발전기)", V3(-8.4, PY + 1.6, -1.2));
+      ctx.label("러너 (카플란 수차)", V3(2.6, PY - 2.4, -1.0), { cls: "val" });
+      ctx.label("안내 날개", V3(0.8, PY + 2.6, -1.0));
+      ctx.label("흡출관", V3(8.5, PY - 2.8, -1.0));
+      ctx.label("취수구 스크린", V3(XS - 0.6, PY + 4.5, -1.6));
+      ctx.label("점검 수직갱", V3(-5.2, DECK - 2, -0.9));
+      ctx.label("발전동 (수차 10 대)", V3(0, DECK + 1.5, bayZ(6)), { cls: "big" });
+      ctx.label("갠트리 크레인", V3(XS + 1.2, DECK + 9.8, gz));
+      ctx.label("제어동", V3(2, DECK + 10.8, PH_Z1 + 4.5));
+      ctx.label("배수 수문 (8 문)", V3(-2.5, DECK + 12.6, (SL_Z0 + SL_Z1) / 2), { cls: "big" });
+      ctx.label("방조제", V3(0, DECK + 1, SL_Z1 + 40), { cls: "big" });
+      ctx.label("달", V3(0, 0, 0), { node: moon });
+      const stateTag = ctx.label("", V3(0, DECK + 14, ZF), { cls: "big" });
 
       const s = { t: 0, hs: 0, hl: -1, mode: "대기", omega: 0, theta: 0, P: 0, gateY: 0, hist: [] };
-      const TV = 60; // 화면 속 조석 주기 (초)
+      const TV = 60;
       const update = (dt) => {
         const A = ctx.val("range") / 2, Hmin = ctx.val("head");
         s.t += dt;
-        s.hs = A * Math.sin((TAU * s.t) / TV);
+        const ph = (TAU * s.t) / TV;
+        s.hs = A * Math.sin(ph);
         const dh = s.hs - s.hl, op = ctx.val("op");
-        let dir = 0, sluice = 0; // dir: +1 바다→호수 발전, −1 호수→바다 발전 / sluice: +1 바다→호수 채움, −1 호수→바다 배수
+        let dir = 0, sluice = 0;
         if (op === "flood") { if (dh > Hmin) dir = 1; else if (dh < -0.25) sluice = -1; }
         else if (op === "ebb") { if (-dh > Hmin) dir = -1; else if (dh > 0.25) sluice = 1; }
         else { if (dh > Hmin) dir = 1; else if (-dh > Hmin) dir = -1; }
@@ -169,26 +424,32 @@
         s.omega += (wT - s.omega) * Math.min(1, dt * 0.8);
         s.theta += s.omega * dt;
         gen.update(s.theta, clamp(s.P / 254, 0, 1), s.omega < 0 ? -1 : 1);
+        for (const r of otherRunners) r.rotation.x = s.theta;
+        flowSign = s.omega < 0 ? -1 : 1;
         flow.density = clamp(Math.abs(s.omega) / 6.7, 0, 1);
         flow.update(dt, (s.omega / 6.7) * 9);
-        s.gateY += ((sluice ? 12 : 0) - s.gateY) * Math.min(1, dt * 1.5);
-        gate.position.set(0, Y0 + 5 + 7 + s.gateY, 17);
-        sluiceFlow.density = clamp(s.gateY / 10, 0, 1);
-        sluiceFlow.update(dt, sluice < 0 ? 1 : sluice > 0 ? -1 : 0);
-        // 수면: 수위, 수차·수문 출구의 소용돌이 거품, 물살 방향
+        // 수문
+        s.gateY += ((sluice ? DECK - Y0 - 6 : 0) - s.gateY) * Math.min(1, dt * 1.2);
+        for (const g of gates) g.g.position.y = s.gateY;
+        const open = clamp(s.gateY / (DECK - Y0 - 6), 0, 1);
+        for (const f of slFlows) { f.density = open; f.update(dt, sluice < 0 ? 1 : sluice > 0 ? -1 : 0); }
+        // 수면
         sea.level = s.hs; lake.level = s.hl;
         const pw = clamp(s.P / 120, 0, 1) + (dir ? 0.25 : 0);
-        const sl = clamp(s.gateY / 12, 0, 1);
-        sea.setSpot(0, -9, 0, 9, dir < 0 ? pw : 0);          // 썰물 발전: 바다 쪽 출구
-        sea.setSpot(1, -9, 17, 9, sluice < 0 ? sl : 0);     // 배수: 바다 쪽
-        sea.setSpot(2, -7, 0, 5, dir > 0 ? 0.35 * pw : 0);  // 밀물 발전: 바다 쪽 입구 소용돌이
-        lake.setSpot(0, 9, 0, 9, dir > 0 ? pw : 0);
-        lake.setSpot(1, 9, 17, 9, sluice > 0 ? sl : 0);
-        lake.setSpot(2, 7, 0, 5, dir < 0 ? 0.35 * pw : 0);
+        const zPH = bayZ(NU - 1) / 2, zSL = (SL_Z0 + SL_Z1) / 2;
+        sea.setSpot(0, XS - 10, zPH, 26, dir < 0 ? pw : 0.3 * (dir > 0 ? pw : 0));
+        sea.setSpot(1, XS - 12, zSL, 30, sluice < 0 ? open : 0);
+        sea.setSpot(2, XS - 4, zSL, 14, sluice > 0 ? 0.4 * open : 0);
+        lake.setSpot(0, XL + 10, zPH, 26, dir > 0 ? pw : 0.3 * (dir < 0 ? pw : 0));
+        lake.setSpot(1, XL + 12, zSL, 30, sluice > 0 ? open : 0);
+        lake.setSpot(2, XL + 4, zSL, 14, sluice < 0 ? 0.4 * open : 0);
         const cur = dir * 0.9 + sluice * 0.6;
         sea.setDrift(cur, 0); lake.setDrift(cur, 0);
         sea.update(dt); lake.update(dt);
-        seaTag.pos.y = s.hs + 1.2; lakeTag.pos.y = s.hl + 1.2;
+        // 달: 밀물(수위 최고) 때 높이 뜸
+        const ma = ph - Math.PI / 2;
+        moon.position.set(-160 * Math.sin(ma) * 0.6, 60 + 120 * Math.cos(ma), 280);
+        seaTag.pos.y = s.hs + 1.4; lakeTag.pos.y = s.hl + 1.4;
         seaTag.set(`바다 수위 ${s.hs >= 0 ? "+" : ""}${s.hs.toFixed(1)} m`);
         lakeTag.set(`호수 수위 ${s.hl >= 0 ? "+" : ""}${s.hl.toFixed(1)} m`);
         stateTag.set({ "밀물 발전": "⚡ 밀물 발전 중 — 바다 → 호수", "썰물 발전": "⚡ 썰물 발전 중 — 호수 → 바다 (수차 반대로 회전)", "썰물 배수": "↩ 썰물 배수 — 호수 → 바다 (수문 열림)", "밀물 수문 (채우기)": "↪ 밀물 채우기 — 바다 → 호수 (수문 열림)" }[s.mode] || "⏸ " + s.mode);
@@ -200,10 +461,12 @@
         defaultCam: "all",
         graphNote: "파랑: 바다 수위, 청록: 호수 수위, 주황 띠: 발전 출력. 운전 방식에 따라 바다와 호수 중 어느 쪽이 높을 때 발전하는지 비교해 보자.",
         cams: {
-          all: { label: "전체", target: [0, -3, 8], alpha: -Math.PI / 2 - 0.5, beta: 1.2, radius: 72 },
-          section: { label: "수로 단면", target: [0, PY, 0], alpha: -Math.PI / 2 - 0.12, beta: 1.38, radius: 22 },
-          bulb: { label: "벌브 속 발전기", target: [-1.6, PY, 0], alpha: -Math.PI / 2 - 0.55, beta: 1.0, radius: 9 },
-          gate: { label: "수문", target: [0, -3, 15], alpha: -Math.PI / 2 - 0.35, beta: 0.72, radius: 42 },
+          all: { label: "전체", target: [0, -2, 50], alpha: -Math.PI / 2 - 0.62, beta: 1.12, radius: 150 },
+          section: { label: "1 호기 단면", target: [-1, PY + 2, 0], alpha: -Math.PI / 2 - 0.08, beta: 1.42, radius: 34 },
+          bulb: { label: "벌브 속 발전기", target: [-4.2, PY, 0], alpha: -Math.PI / 2 - 0.5, beta: 1.05, radius: 11 },
+          runner: { label: "러너·안내 날개", target: [2.2, PY, 0], alpha: -Math.PI / 2 + 0.55, beta: 1.15, radius: 10 },
+          deck: { label: "상판·크레인", target: [0, DECK + 3, bayZ(4)], alpha: -Math.PI / 2 - 0.9, beta: 0.95, radius: 48 },
+          gate: { label: "배수 수문", target: [-2, 0, (SL_Z0 + SL_Z1) / 2], alpha: -Math.PI + 0.35, beta: 1.15, radius: 70 },
         },
         update,
         readouts() {
