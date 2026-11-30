@@ -23,7 +23,12 @@
     <h3>파도가 가진 에너지</h3>
     <span class="eq">P ≈ ρg²H²T / (64π) ≈ 0.49 H² T  (kW / m)<small>파도 마루 1 m 당 일률. 파고가 2배면 4배, 주기가 길수록 크다</small></span>
     <p>물기둥은 바닷물이 공기를 직접 밀기 때문에 움직이는 부품이 물에 닿지 않는다 — 고장이 적고 바닷물에 덜 상한다. 우리나라 제주 용수리 앞바다의 시험 파력 발전소(500 kW)도 이 방식이다.</p>
-    <p class="note">파력은 날씨에 따라 들쭉날쭉하고, 태풍처럼 센 파도에 견딜 튼튼한 구조가 필요하다. 다른 방식으로 파도에 뜬 물체의 움직임을 이용하는 '가동 물체형', 파도가 넘친 물의 낙차를 이용하는 '월파형'이 있다.</p>`,
+    <p class="note">파력은 날씨에 따라 들쭉날쭉하고, 태풍처럼 센 파도에 견딜 튼튼한 구조가 필요하다. 다른 방식으로 파도에 뜬 물체의 움직임을 이용하는 '가동 물체형', 파도가 넘친 물의 낙차를 이용하는 '월파형'이 있다.</p>
+    <h3>다른 파력 발전 장치 (화면의 바다에 함께 있음)</h3>
+    <ul>
+      <li><b>점흡수 부이 + 선형 발전기</b>: 파도에 따라 오르내리는 부이가 줄로 바닥의 발전기 속 <b>자석 막대</b>를 끌어올렸다 놓는다. 자석이 고정된 <b>코일 속을 위아래로 지나가며</b> 코일을 지나는 자기 선속이 바뀌어 기전력이 생긴다(ε = −N ΔΦ/Δt). 회전하는 발전기 없이 왕복 운동으로 바로 전기를 만드는 <span class="key">직선 운동형 전자기 유도</span>이다. 자석이 빨리 움직일수록 기전력이 크고, 움직임이 바뀌는 꼭대기·바닥에서는 0 이 된다.</li>
+      <li><b>펠라미스(감쇠기형)</b>: 파도 진행 방향으로 길게 이어 띄운 마디 원통. 파도가 지나가며 마디가 서로 꺾일 때 관절 속 유압 실린더가 기름을 밀어 유압 모터와 발전기를 돌린다.</li>
+    </ul>`,
     build(ctx) {
       const { scene, M } = ctx;
       ctx.hemi.intensity = 0.8;
@@ -324,6 +329,68 @@
         PP.info(bb, "파랑 관측 부이", "바다에 띄워 파도의 높이와 주기를 재는 노란 부이. 그 값으로 공기실에 들어올 파도 에너지를 미리 알고 터빈을 조절한다."); }
       const buoyTag = ctx.label("파랑 관측 부이", V3(-60, 3.5, 14), { cls: "val" });
 
+      /* ── 점흡수 부이 + 바닥의 선형 발전기 (잘라 보기) ── */
+      const PA = V3(-36, 0, -10.5);
+      const paBuoy = new B.TransformNode("paBuoy", scene);
+      { const body = B.MeshBuilder.CreateCylinder("paBody", { height: 1.8, diameter: 4.4, tessellation: 40 }, scene); body.parent = paBuoy; body.material = M.mat("paMat", { color: "#f06a1c", spec: 0.4 });
+        const dome = B.MeshBuilder.CreateSphere("paDome", { diameter: 4.4, slice: 0.5, segments: 24 }, scene); dome.scaling.y = 0.35; dome.position.y = 0.9; dome.parent = paBuoy; dome.material = body.material;
+        const keel = B.MeshBuilder.CreateCylinder("paKeel", { height: 1.0, diameterTop: 4.4, diameterBottom: 1.2, tessellation: 40 }, scene); keel.position.y = -1.4; keel.parent = paBuoy; keel.material = M.mat("paKeelMat", { color: "#3d4650", spec: 0.3 });
+        PP.info(body, "점흡수 부이", "지름 수 m 의 뜨는 통. 파도 마루가 오면 떠오르고 골이 오면 내려가며, 줄로 이어진 바닥 발전기의 자석 막대를 위아래로 움직인다."); }
+      const tether = B.MeshBuilder.CreateCylinder("paTether", { height: 1, diameter: 0.12 }, scene); tether.material = M.mat("tetherMat", { color: "#222428", spec: 0.3 });
+      // 선형 발전기: 바닥에 고정된 통(잘라 보기) + 코일 + 자석 막대(번역자)
+      const LGy0 = BOT + 0.2, LGy1 = BOT + 6.6;
+      const lgShell = PP.makeShell(ctx, "linGen", { profile: [[LGy0, 1.55], [LGy1, 1.55], [LGy1 + 0.4, 0.5]], thickness: 0.1, gap: PP.GAP_V, mat: M.mat("lgMat", { color: "#5f7d96", metal: true, double: true }) });
+      lgShell.node.rotation.z = Math.PI / 2; lgShell.node.position.set(PA.x, 0, PA.z);
+      PP.info(lgShell.node, "선형 발전기", "바다 밑바닥에 고정한 원통. 속에 구리 코일이 층층이 감겨 있고, 가운데로 자석 막대가 오르내린다. 앞을 잘라 속을 보이게 했다.");
+      const lgBase = B.MeshBuilder.CreateCylinder("lgBase", { height: 0.6, diameter: 4.2, tessellation: 32 }, scene); lgBase.position.set(PA.x, BOT + 0.1, PA.z); lgBase.material = M.mat("lgBaseMat", { color: "#8a8478" });
+      const NCOIL = 9, lgCoils = [];
+      for (let i = 0; i < NCOIL; i++) {
+        const cm = M.mat("lgCoil" + i, { color: "#c8773a", metal: true, unique: true });
+        const c = B.MeshBuilder.CreateTorus("lgCoil", { diameter: 2.15, thickness: 0.36, tessellation: 40 }, scene);
+        c.position.set(PA.x, LGy0 + 0.75 + i * 0.62, PA.z); c.material = cm;
+        PP.info(c, "고정자 코일", "자석 막대 둘레에 감긴 구리 코일. 막대의 N·S 자석이 번갈아 지나갈 때마다 코일 속 자기 선속이 바뀌어 기전력이 생긴다. 빛나는 정도가 지금 이 코일의 기전력이다.");
+        lgCoils.push({ c, cm, y: c.position.y });
+      }
+      const transl = new B.TransformNode("translator", scene); transl.position.set(PA.x, 0, PA.z);
+      const NMAG = 12, magH = 0.52;
+      const magN = M.mat("magN", { color: "#e2453c", spec: 0.4, emissive: "#3a0a06" }), magS = M.mat("magS", { color: "#2f6fe0", spec: 0.4, emissive: "#081a3a" });
+      for (let i = 0; i < NMAG; i++) {
+        const d = B.MeshBuilder.CreateCylinder("magnet", { height: magH * 0.94, diameter: 1.15, tessellation: 28 }, scene);
+        d.parent = transl; d.position.y = (i - (NMAG - 1) / 2) * magH; d.material = i % 2 ? magS : magN;
+        PP.info(d, i % 2 ? "자석 (S극이 위)" : "자석 (N극이 위)", "자석 막대(번역자)는 극의 방향을 번갈아 쌓은 자석들로 되어 있다. 막대가 코일 속을 지나갈 때 코일을 지나는 자기장의 방향이 N → S → N 으로 계속 바뀐다.");
+      }
+      const rod = B.MeshBuilder.CreateCylinder("translatorRod", { height: NMAG * magH + 2, diameter: 0.3 }, scene); rod.parent = transl; rod.position.y = 1; rod.material = M.steel;
+      const spring = B.MeshBuilder.CreateTube("endStop", { path: Array.from({ length: 60 }, (_, k) => V3(0.55 * Math.cos(k * 0.7), BOT + 0.4 + k * 0.025, 0.55 * Math.sin(k * 0.7))), radius: 0.05 }, scene);
+      spring.position.set(PA.x, 0, PA.z); spring.material = M.steel;
+      PP.info(spring, "끝 멈춤 용수철", "아주 큰 파도에 막대가 바닥에 세게 부딪히지 않게 받쳐 준다.");
+      const paCable = PP.makePipe(ctx, "paCable", [V3(PA.x + 1.6, BOT + 0.4, PA.z), V3(PA.x + 18, BOT + 0.3, PA.z + 2), V3(-2, BOT + 0.3, -8), V3(1, -2, -8)], 0.1, M.mat("seaCable", { color: "#222428", spec: 0.3 }), 1.5);
+      void paCable;
+      const MDw = { maxDist: 40 };
+      ctx.label("점흡수 부이", V3(PA.x, 4, PA.z), { cls: "big", maxDist: 60 });
+      ctx.label("선형 발전기 (자석 막대 + 코일)", V3(PA.x + 2.6, LGy1 + 0.6, PA.z - 1), { cls: "val", ...MDw });
+      const emfTag = ctx.label("기전력 0", V3(PA.x - 2.8, LGy0 + 3, PA.z - 1.2), { cls: "val", ...MDw });
+      ctx.label("자석 N·S 번갈아", V3(PA.x - 2.2, LGy0 + 1.2, PA.z - 1.2), MDw);
+
+      /* ── 펠라미스: 파도 위 마디 원통 ── */
+      const PL = { x0: -102, z: 14, n: 5, L: 7 };
+      const plSeg = [], plJoint = [];
+      const segM = M.mat("plSeg", { color: "#d3392b", spec: 0.4 });
+      for (let i = 0; i < PL.n; i++) {
+        const seg = B.MeshBuilder.CreateCapsule("plTube", { radius: 0.95, height: PL.L - 0.3, orientation: B.Vector3.Right(), tessellation: 20 }, scene); seg.material = segM;
+        PP.info(seg, "펠라미스 마디", "속이 빈 강철 원통. 파도 위에 반쯤 잠겨 떠 있다. 파도 마루와 골이 지나며 이웃 마디와 꺾이는 각이 계속 바뀐다.");
+        plSeg.push(seg);
+      }
+      for (let i = 0; i < PL.n - 1; i++) {
+        const jm = M.mat("plJoint" + i, { color: "#e8b21c", metal: true, unique: true });
+        const j = B.MeshBuilder.CreateCylinder("plJoint", { height: 1.4, diameter: 2.2, tessellation: 24 }, scene); j.rotation.z = Math.PI / 2; j.material = jm;
+        const jn = new B.TransformNode("plJointNode", scene); j.parent = jn;
+        PP.info(j, "관절 (유압 발전 모듈)", "마디가 꺾일 때 속의 유압 실린더가 기름을 밀어낸다. 그 기름이 유압 모터와 발전기를 돌린다. 꺾이는 빠르기만큼 빛난다.");
+        plJoint.push({ jn, jm, prev: 0 });
+      }
+      const moor = B.MeshBuilder.CreateCylinder("plMoor", { height: 1, diameter: 0.1 }, scene); moor.material = tether.material;
+      ctx.label("펠라미스 (마디 원통)", V3(PL.x0 + 16, 3.6, PL.z), { cls: "big", maxDist: 160 });
+
+
 
       const s = { t: 0, omega: 60, theta: 0, lvl: 0, v: 0, P: 0, hist: [] };
       const g = 9.81;
@@ -362,6 +429,34 @@
         { const bx = -60, bz = 14, h0 = sea.heightAt(bx, bz), hx = sea.heightAt(bx + 1, bz);
           buoy.position.set(bx, h0 + 0.2, bz); buoy.rotation.z = Math.atan2(hx - h0, 1);
           buoyTag.pos.set(bx, h0 + 3.8, bz); buoyTag.set(`파고 ${H.toFixed(1)} m · 주기 ${T.toFixed(1)} s`);
+          // 점흡수 부이와 선형 발전기
+          { const hb = sea.heightAt(PA.x, PA.z), hbp = sea.heightAt(PA.x, PA.z, sea.t - 0.05), vb = (hb - hbp) / 0.05;
+            const hx = sea.heightAt(PA.x + 1.5, PA.z);
+            paBuoy.position.set(PA.x, hb - 0.35, PA.z); paBuoy.rotation.z = Math.atan2(hx - hb, 1.5) * 0.6;
+            const ty = clamp(LGy0 + 3.4 + (hb - sea.level) * 0.9, LGy0 + 1.6, LGy1 - 1.4);
+            transl.position.y = ty;
+            const topY = ty + NMAG * magH / 2 + 2, bottomB = hb - 2.2;
+            tether.scaling.y = Math.max(0.1, bottomB - topY); tether.position.set(PA.x, (topY + bottomB) / 2, PA.z);
+            for (const k of lgCoils) {
+              const rel = (k.y - ty) / magH, ph = Math.PI * rel;            // 코일 위치에서의 자기장 = 극 배열의 공간 주기
+              const e = -Math.cos(ph) * vb;                                  // ε ∝ −dΦ/dt = −(dΦ/dy)(dy/dt)
+              const inside = Math.abs(k.y - ty) < NMAG * magH / 2 ? 1 : 0.15, g = clamp(Math.abs(e) / 2.2, 0, 1) * inside;
+              k.cm.emissiveColor.set((e > 0 ? 1 : 0.3) * g, 0.55 * g, (e > 0 ? 0.25 : 1) * g);
+            }
+            s.paV = vb; s.paP = 18 * vb * vb;
+            emfTag.set(`기전력 ∝ 속도 ${vb >= 0 ? "↑" : "↓"} ${Math.abs(vb).toFixed(2)} m/s`); }
+          // 펠라미스
+          { let px = PL.x0, py = sea.heightAt(px, PL.z) - 0.2, prevA = null;
+            for (let i = 0; i < PL.n; i++) {
+              const nx = px + PL.L, ny = sea.heightAt(nx, PL.z) - 0.2, a = Math.atan2(ny - py, PL.L);
+              plSeg[i].position.set((px + nx) / 2, (py + ny) / 2, PL.z); plSeg[i].rotation.z = a;
+              if (i > 0) { const j = plJoint[i - 1], bend = a - prevA, rate = (bend - j.prev) / Math.max(1e-3, dt); j.prev = bend;
+                j.jn.position.set(px, py, PL.z); j.jn.rotation.z = (a + prevA) / 2;
+                const g = clamp(Math.abs(rate) * 2.5, 0, 1); j.jm.emissiveColor.set(g, 0.65 * g, 0.05); s.plBend = Math.max(s.plBend * 0.98 || 0, Math.abs(bend)); }
+              prevA = a; px = nx; py = ny;
+            }
+            const m0 = V3(PL.x0, sea.heightAt(PL.x0, PL.z) - 0.2, PL.z), m1 = V3(PL.x0 - 9, BOT, PL.z);
+            moor.scaling.y = B.Vector3.Distance(m0, m1); moor.position = m0.add(m1).scale(0.5); moor.rotation.z = Math.atan2(m1.x - m0.x, m0.y - m1.y); }
           buoy.lamp.emissiveColor.set(Math.sin(performance.now() / 400) > 0.3 ? 1 : 0.1, 0.7 * (Math.sin(performance.now() / 400) > 0.3 ? 1 : 0.1), 0.1); }
         // 물기둥: 입구(x = 0)의 바다 수위를 조금 늦게, 조금 작게 따라간다
         const lagT = 0.45;
@@ -414,6 +509,8 @@
           turbine: { label: "웰스 터빈", target: [DX, 8.6, 0], alpha: -Math.PI / 2 - 0.3, beta: 0.95, radius: 9 },
           gen: { label: "발전기", target: [DX, 13.6, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.05, radius: 9 },
           side: { label: "옆에서 (파도 단면)", target: [-14, -2, -16], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.04, radius: 44 },
+          buoyGen: { label: "부이·선형 발전기", target: [-36, -4.5, -10.5], alpha: -Math.PI / 2 - 0.25, beta: 1.45, radius: 17 },
+          pelamis: { label: "펠라미스", target: [-86, 0.5, 14], alpha: -Math.PI / 2 - 0.5, beta: 1.15, radius: 46 },
           orbit: { label: "물 입자 원운동", target: [-40, -4, -16], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.03, radius: 34 },
           surface: { label: "수면 가까이", target: [-12, 0.5, 4], alpha: -Math.PI / 2 - 0.9, beta: 1.36, radius: 26 },
         },
@@ -426,6 +523,8 @@
             ["터빈 회전수", ((s.omega * 60) / TAU).toFixed(0) + " rpm", "good"],
             ["순간 전기 출력", s.P.toFixed(0) + " kW"],
             ["평균 전기 출력", s.Pbar.toFixed(0) + " kW", "good"],
+            ["점흡수 부이 속도", ((s.paV || 0) >= 0 ? "↑ " : "↓ ") + Math.abs(s.paV || 0).toFixed(2) + " m/s"],
+            ["선형 발전기 출력", (s.paP || 0).toFixed(0) + " kW"],
             ["공기실 압력", (s.pk >= 0 ? "+" : "−") + Math.abs(s.pk || 0).toFixed(1) + " kPa", Math.abs(s.pk || 0) > 3 ? "warn" : ""],
           ];
         },
