@@ -76,7 +76,7 @@
   };
 
   PP.plants.push({
-    id: "thermal", name: "화력 발전소", short: "화력", icon: "🔥",
+    id: "thermal", name: "화력 발전소", short: "화력", icon: "🔥", ssao: true,
     sub: "석탄·천연가스를 태운 열로 물을 끓여 고온·고압 증기를 만들고, 그 증기로 터빈과 발전기를 돌린다",
     chain: ["화학 에너지 (연료)", "열에너지 (증기)", "운동 에너지 (터빈)", "전기 에너지"],
     controls: [
@@ -97,9 +97,65 @@
     <p class="note">석탄 1 kWh 에 이산화 탄소 약 0.8 ~ 0.9 kg 이 나온다. 굴뚝 앞의 집진기와 탈황 설비는 먼지와 황산화물을 걸러 낸다.</p>`,
     build(ctx) {
       const { scene, M } = ctx;
-      PP.makeGround(ctx);
+      const speck = (name, base, n, dot, sz = 256) => {
+        const t = new B.DynamicTexture(name, sz, scene, true), g = t.getContext();
+        g.fillStyle = base; g.fillRect(0, 0, sz, sz);
+        for (let i = 0; i < n; i++) { const v = Math.random(); g.fillStyle = dot(v); const r = 1 + Math.random() * 2.5; g.fillRect(Math.random() * sz, Math.random() * sz, r, r); }
+        t.update(); return t;
+      };
+      const grassT = speck("tGrass", "#88a66e", 9000, (v) => `rgba(${95 + v * 60},${125 + v * 60},${62 + v * 30},.35)`, 512); grassT.uScale = grassT.vScale = 34;
+      const gMat = M.mat("tGrassMat", { color: "#ffffff", spec: 0.03 }); gMat.diffuseTexture = grassT;
+      PP.makeGround(ctx, { radius: 240, mat: gMat });
+      const padT = speck("tPad", "#b9b5ac", 5000, (v) => `rgba(${130 + v * 70},${126 + v * 66},${118 + v * 60},.4)`); padT.uScale = padT.vScale = 14;
+      const padM = M.mat("tPadMat", { color: "#ffffff", spec: 0.04 }); padM.diffuseTexture = padT;
+      const pad = B.MeshBuilder.CreateGround("sitePad", { width: 118, height: 76 }, scene); pad.position.set(-12, 0.03, 8); pad.material = padM; pad.receiveShadows = true; pad.isPickable = false; pad.metadata = { noShadow: true };
+      const asT = speck("tAsph", "#3d4044", 3000, (v) => `rgba(${60 + v * 50},${62 + v * 50},${66 + v * 50},.5)`); asT.uScale = 1; asT.vScale = 30;
+      const asM = M.mat("tAsphMat", { color: "#ffffff", spec: 0.05 }); asM.diffuseTexture = asT;
+      for (const [x, z, w, d] of [[-12, -12, 118, 5], [-37, 8, 5, 76]]) { const r = B.MeshBuilder.CreateGround("road", { width: w, height: d }, scene); r.position.set(x, 0.06, z); r.material = asM; r.receiveShadows = true; r.isPickable = false; r.metadata = { noShadow: true }; }
+      const steelBlue = M.mat("tSteelBlue", { color: "#3a6f9e", metal: true });
+      const grey = M.mat("tGrey", { color: "#9aa3ab", spec: 0.3 });
+      const yellow = M.mat("tYellow", { color: "#e8b21c", metal: true });
       const AX = 9.5;
       const set = PP.makeTurbineSet(ctx, { axis: AX, deckY: 6, x0: -7, x1: 5, r0: 1.1, r1: 3.0, stages: 8, genX: 10.4, genL: 5.6, genR: 2.9, poles: 2, condX0: -0.5, condX1: 7 });
+
+      /* 터빈 건물: 철골 기둥 · 외장 패널 · 천장 크레인 · 탈기기 */
+      const TH = { x0: -11, x1: 16, z: 7.5, h: 19 };
+      const cladT = new B.DynamicTexture("cladT", { width: 512, height: 256 }, scene, true);
+      { const g = cladT.getContext(); g.fillStyle = "#d9dee2"; g.fillRect(0, 0, 512, 256);
+        g.strokeStyle = "#b4bdc5"; g.lineWidth = 2; for (let x = 0; x < 512; x += 14) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 256); g.stroke(); }
+        g.fillStyle = "#3a6f9e"; g.fillRect(0, 0, 512, 34); g.fillStyle = "rgba(70,110,150,.85)"; for (let i = 0; i < 6; i++) g.fillRect(20 + i * 84, 60, 60, 26); cladT.update(); }
+      const cladM = M.mat("cladMat", { color: "#ffffff", spec: 0.2, double: true }); cladM.diffuseTexture = cladT;
+      const hw = [];
+      const hbox = (w, h, d, x, y, z) => { const b = B.MeshBuilder.CreateBox("hall", { width: w, height: h, depth: d }, scene); b.position.set(x, y, z); hw.push(b); };
+      hbox(TH.x1 - TH.x0, TH.h, 0.3, (TH.x0 + TH.x1) / 2, TH.h / 2, TH.z);           // 뒤
+      hbox(0.3, TH.h, 2 * TH.z, TH.x0, TH.h / 2, 0); hbox(0.3, TH.h, 2 * TH.z, TH.x1, TH.h / 2, 0);   // 옆
+      const hall = B.Mesh.MergeMeshes(hw, true); hall.material = cladM;
+      const hc = [];
+      const hfront = B.MeshBuilder.CreateBox("hallFront", { width: TH.x1 - TH.x0, height: TH.h, depth: 0.3 }, scene); hfront.position.set((TH.x0 + TH.x1) / 2, TH.h / 2, -TH.z); hc.push(hfront);
+      const hroof = B.MeshBuilder.CreateBox("hallRoof", { width: TH.x1 - TH.x0 + 1, height: 0.5, depth: 2 * TH.z + 1 }, scene); hroof.position.set((TH.x0 + TH.x1) / 2, TH.h + 0.25, 0); hc.push(hroof);
+      const hallCut = B.Mesh.MergeMeshes(hc, true); hallCut.material = cladM; hallCut.isVisible = false;
+      ctx.shells.push({ shell: hall, cut: hallCut, fullMat: cladM });
+      PP.info(hall, "터빈 건물", "터빈·발전기·복수기가 들어 있는 큰 건물. 앞벽과 지붕을 잘라 내어 안을 보이게 했다('겉모습'을 누르면 닫힌 건물).");
+      const colM = M.mat("hallCol", { color: "#6d7b87", metal: true });
+      const col = B.MeshBuilder.CreateBox("hallColumn", { width: 0.5, height: TH.h, depth: 0.5 }, scene); col.material = colM;
+      for (let x = TH.x0; x <= TH.x1 + 0.1; x += 4.5) col.thinInstanceAdd(B.Matrix.Translation(x, TH.h / 2, TH.z - 0.4));
+      // 앞줄 기둥과 지붕 트러스는 '잘라 보기'에서 숨긴다
+      const colF = B.MeshBuilder.CreateBox("hallColumnF", { width: 0.5, height: TH.h, depth: 0.5 }, scene); colF.material = colM;
+      for (let x = TH.x0; x <= TH.x1 + 0.1; x += 4.5) colF.thinInstanceAdd(B.Matrix.Translation(x, TH.h / 2, -TH.z + 0.4));
+      const truss = B.MeshBuilder.CreateBox("roofTruss", { width: 0.3, height: 1.2, depth: 2 * TH.z }, scene); truss.material = colM;
+      for (let x = TH.x0; x <= TH.x1 + 0.1; x += 4.5) truss.thinInstanceAdd(B.Matrix.Translation(x, TH.h - 0.6, 0));
+      for (const m of [colF, truss]) { const dummy = new B.Mesh("hallDummy", scene); dummy.isVisible = false; m.isVisible = false; ctx.shells.push({ shell: dummy, cut: m, fullMat: colM }); }
+      for (const z of [-TH.z + 0.7, TH.z - 0.7]) {
+        const r = B.MeshBuilder.CreateBox("craneRail", { width: TH.x1 - TH.x0, height: 0.4, depth: 0.4 }, scene); r.position.set((TH.x0 + TH.x1) / 2, TH.h - 3, z); r.material = colM;
+        if (z < 0) { const dummy = new B.Mesh("hallDummy", scene); dummy.isVisible = false; r.isVisible = false; ctx.shells.push({ shell: dummy, cut: r, fullMat: colM }); }
+      }
+      const crane = B.MeshBuilder.CreateBox("ohCrane", { width: 1.2, height: 1.1, depth: 2 * TH.z - 1 }, scene); crane.position.set(14.6, TH.h - 2.4, 0); crane.material = yellow;
+      const trolley = B.MeshBuilder.CreateBox("ohTrolley", { width: 1.8, height: 1.0, depth: 2.2 }, scene); trolley.position.set(14.6, TH.h - 1.6, 2.5); trolley.material = M.mat("trolleyMat", { color: "#c9d0d6", spec: 0.3 });
+      PP.info(crane, "천장 크레인", "수백 톤의 터빈 덮개와 회전자를 들어 올려 정비할 수 있는 크레인.");
+      const da = B.MeshBuilder.CreateCapsule("deaerator", { radius: 1.3, height: 9, orientation: B.Vector3.Right(), tessellation: 24 }, scene);
+      da.position.set(2, 15.2, 5.2); da.material = M.steel;
+      const daLeg = B.MeshBuilder.CreateBox("daStand", { width: 7, height: 0.4, depth: 2.6 }, scene); daLeg.position.set(2, 13.7, 5.2); daLeg.material = colM;
+      PP.info(da, "탈기기 (급수 가열기)", "급수를 터빈에서 뽑은 증기로 미리 데우면서 물에 녹아 있는 산소를 빼낸다. 산소는 보일러 관을 녹슬게 하기 때문이다. 미리 데우면 보일러에서 쓸 연료도 줄어든다.");
 
       /* 보일러 건물 */
       const bx = -24, bw = 10, bh = 24;
@@ -114,6 +170,32 @@
       const front = B.MeshBuilder.CreateBox("bfront", { width: bw, height: bh, depth: 0.3 }, scene);
       front.position.set(bx, bh / 2, -bw / 2); front.material = wallMat; front.isVisible = false;
       ctx.shells.push({ shell: walls, cut: front, fullMat: wallMat });
+      // 보일러를 둘러싼 철골 구조와 층마다의 통로
+      const SF = { x0: bx - bw / 2 - 2, x1: bx + bw / 2 + 2, z: bw / 2 + 2, h: bh + 6 };
+      const sCol = B.MeshBuilder.CreateBox("bColumn", { width: 0.6, height: SF.h, depth: 0.6 }, scene); sCol.material = steelBlue;
+      for (const x of [SF.x0, (SF.x0 + SF.x1) / 2, SF.x1]) for (const z of [-SF.z, 0, SF.z]) if (!(z === 0 && x === (SF.x0 + SF.x1) / 2)) sCol.thinInstanceAdd(B.Matrix.Translation(x, SF.h / 2, z));
+      const sBeamX = B.MeshBuilder.CreateBox("bBeamX", { width: SF.x1 - SF.x0, height: 0.4, depth: 0.4 }, scene); sBeamX.material = steelBlue;
+      const sBeamZ = B.MeshBuilder.CreateBox("bBeamZ", { width: 0.4, height: 0.4, depth: 2 * SF.z }, scene); sBeamZ.material = steelBlue;
+      const grate = B.MeshBuilder.CreateBox("grating", { width: 1.6, height: 0.1, depth: 2 * SF.z }, scene); grate.material = M.mat("grateMat", { color: "#8a96a2", metal: true });
+      for (let y = 7; y <= SF.h; y += 7.5) {
+        for (const z of [-SF.z, SF.z]) sBeamX.thinInstanceAdd(B.Matrix.Translation((SF.x0 + SF.x1) / 2, y, z));
+        for (const x of [SF.x0, SF.x1]) { sBeamZ.thinInstanceAdd(B.Matrix.Translation(x, y, 0)); grate.thinInstanceAdd(B.Matrix.Translation(x + (x < bx ? 0.9 : -0.9), y - 0.25, 0)); }
+      }
+      const brace = B.MeshBuilder.CreateBox("brace", { width: 0.22, height: 10.5, depth: 0.22 }, scene); brace.material = steelBlue;
+      for (const x of [SF.x0, SF.x1]) for (let y = 7; y + 7.5 <= SF.h + 0.01; y += 7.5) for (const sg of [-1, 1]) brace.thinInstanceAdd(B.Matrix.RotationX(sg * 0.78).multiply(B.Matrix.Translation(x, y + 3.75, sg * SF.z / 2)));
+      PP.info(sCol, "보일러 철골 구조", "보일러는 높이 수십 m 의 거대한 물 끓이는 통이라 철골 구조물에 위에서 매달아 둔다. 뜨거워지면 아래로 늘어나기 때문이다. 층마다 점검 통로가 있다.");
+      const sRoof = B.MeshBuilder.CreateBox("bRoof", { width: SF.x1 - SF.x0 + 1, height: 0.6, depth: 2 * SF.z + 1 }, scene); sRoof.position.set(bx, SF.h, 0); sRoof.material = M.mat("bRoofMat", { color: "#4c6b85", spec: 0.3 });
+      // 석탄 저장조(벙커) — 미분기 위
+      const bunkM = M.mat("bunkerMat", { color: "#8d969e", metal: true });
+      for (const z of [-4.5, -1.5, 1.5, 4.5]) {
+        const b = B.MeshBuilder.CreateCylinder("bunker", { height: 6, diameter: 2.6, tessellation: 24 }, scene); b.position.set(-34, 18, z); b.material = bunkM;
+        const c = B.MeshBuilder.CreateCylinder("bunkerCone", { height: 2.2, diameterTop: 2.6, diameterBottom: 0.5, tessellation: 24 }, scene); c.position.set(-34, 13.9, z); c.material = bunkM;
+        PP.makePipe(ctx, "feeder", [V3(-34, 12.8, z), V3(-34, 4.2, z * 0.2 - 1)], 0.2, M.darkSteel, 0.5);
+        PP.info(b, "석탄 저장조 (벙커)", "컨베이어로 올라온 석탄을 담아 두었다가 아래 미분기로 조금씩 내려보낸다.");
+      }
+      const bkFrame = B.MeshBuilder.CreateBox("bunkerBay", { width: 4, height: 0.5, depth: 12 }, scene); bkFrame.position.set(-34, 21.3, 0); bkFrame.material = steelBlue;
+      const bkCol = B.MeshBuilder.CreateBox("bunkerCol", { width: 0.4, height: 21, depth: 0.4 }, scene); bkCol.material = steelBlue;
+      for (const x of [-35.8, -32.2]) for (const z of [-5.8, 5.8]) bkCol.thinInstanceAdd(B.Matrix.Translation(x, 10.5, z));
       PP.info(walls, "보일러", "연료를 태우는 화로와, 그 벽을 이루는 수많은 수관으로 된 거대한 '물 끓이는 통'. 높이가 수십 m 에 이른다. 앞면을 잘라 내어 안쪽 불꽃과 수관을 볼 수 있다.");
       // 수관 (화로 벽)
       const wt = B.MeshBuilder.CreateCylinder("wtube", { height: bh - 4, diameter: 0.24, tessellation: 8 }, scene);
@@ -166,36 +248,105 @@
       const fireLight = new B.PointLight("fire", V3(bx, 7, 0), scene);
       fireLight.diffuse = B.Color3.FromHexString("#ff8a3d"); fireLight.range = 22;
       // 석탄 야적장 → 미분기
-      const pile = B.MeshBuilder.CreateCylinder("coal", { height: 5, diameterTop: 0, diameterBottom: 12, tessellation: 24 }, scene);
-      pile.position.set(-44, 2.5, -4); pile.material = M.mat("coalMat", { color: "#222428", spec: 0.25 });
-      PP.info(pile, "석탄 야적장", "발전소 연료. 석탄에 저장된 화학 에너지(수억 년 전 식물이 받은 햇빛 에너지)가 타면서 열로 나온다.");
+      const coalT = speck("coalT", "#202226", 6000, (v) => `rgba(${30 + v * 50},${32 + v * 50},${36 + v * 50},.6)`); coalT.uScale = coalT.vScale = 0.3;
+      const coalM = M.mat("coalMat", { color: "#ffffff", spec: 0.2 }); coalM.diffuseTexture = coalT;
+      const piles = [];
+      for (const px of [-58, -46]) {
+        const e = PP.extrudeXY(scene, "coalPile", [[-5.2, 0], [5.2, 0], [1.2, 4.6], [-1.2, 4.6]], -18, 10, coalM, coalM);
+        const pm = B.Mesh.MergeMeshes([e.side, e.cap], true); pm.position.x = px; pm.material = coalM; piles.push(pm);
+        PP.info(pm, "석탄 야적장", "배로 실어 온 석탄을 길게 쌓아 둔 곳. 석탄에 저장된 화학 에너지(수억 년 전 식물이 받은 햇빛 에너지)가 타면서 열로 나온다. 하루에 수천 톤을 태운다.");
+      }
+      for (const x of [-53, -51]) { const r = B.MeshBuilder.CreateBox("srRail", { width: 0.25, height: 0.2, depth: 30 }, scene); r.position.set(x, 0.1, -4); r.material = M.darkSteel; }
+      const sr = new B.TransformNode("stackerReclaimer", scene); sr.position.set(-52, 0, -2);
+      const srBase = B.MeshBuilder.CreateBox("srBase", { width: 3.6, height: 2.2, depth: 4 }, scene); srBase.position.y = 1.4; srBase.material = yellow; srBase.parent = sr;
+      const srTower = B.MeshBuilder.CreateBox("srTower", { width: 1.4, height: 5, depth: 1.4 }, scene); srTower.position.y = 5; srTower.material = yellow; srTower.parent = sr;
+      const boom = new B.TransformNode("srBoomNode", scene); boom.parent = sr; boom.position.y = 6.5;
+      const srBoom = B.MeshBuilder.CreateBox("srBoom", { width: 13, height: 0.9, depth: 1.1 }, scene); srBoom.position.x = -6; srBoom.rotation.z = 0.32; srBoom.material = yellow; srBoom.parent = boom;
+      const wheel = new B.TransformNode("bucketWheel", scene); wheel.parent = boom; wheel.position.set(-12.2, -2.1, 0);
+      const wr = B.MeshBuilder.CreateTorus("wheelRim", { diameter: 3.2, thickness: 0.3, tessellation: 32 }, scene); wr.rotation.x = Math.PI / 2; wr.material = M.mat("wheelMat", { color: "#d0392b", metal: true }); wr.parent = wheel;
+      const bucket = B.MeshBuilder.CreateBox("bucket", { width: 0.7, height: 0.6, depth: 0.9 }, scene); bucket.material = M.darkSteel; bucket.parent = wheel;
+      for (let k = 0; k < 10; k++) { const a = (k / 10) * TAU; bucket.thinInstanceAdd(B.Matrix.RotationZ(a).multiply(B.Matrix.Translation(1.7 * Math.cos(a), 1.7 * Math.sin(a), 0))); }
+      const cw2 = B.MeshBuilder.CreateBox("counterweight", { width: 2.4, height: 1.6, depth: 1.8 }, scene); cw2.position.set(3.4, 6.5, 0); cw2.material = M.mat("cwMat", { color: "#4b5560", spec: 0.3 }); cw2.parent = sr;
+      PP.info(srBoom, "스태커 · 리클레이머", "레일 위를 오가며 석탄을 쌓기도 하고(스태커), 붙은 바퀴의 버킷으로 떠내어 컨베이어에 싣기도 하는(리클레이머) 거대한 기계.");
+      PP.info(wr, "버킷 휠", "바퀴에 달린 통(버킷)들이 돌며 석탄을 퍼 올린다.");
+      // 지붕 덮인 컨베이어 갤러리: 야적장 → 벙커 꼭대기
+      const galA = V3(-52, 1.2, 9), galB = V3(-40, 1.2, 9), galC = V3(-34, 22.4, 7.5);
+      const galM = M.mat("galleryMat", { color: "#c7cdd2", spec: 0.2 });
+      const mkGal = (a, b) => {
+        const d = b.subtract(a), L = d.length();
+        const g = B.MeshBuilder.CreateBox("gallery", { width: L, height: 1.8, depth: 1.8 }, scene);
+        g.position = a.add(b).scale(0.5); g.rotation.y = -Math.atan2(d.z, d.x); g.rotation.z = Math.atan2(d.y, Math.hypot(d.x, d.z)); g.material = galM;
+        PP.info(g, "컨베이어 갤러리", "지붕 덮인 긴 통로 속에서 고무 벨트가 석탄을 벙커 꼭대기까지 실어 올린다. 석탄 가루가 날리지 않게 덮어 두었다.");
+        return g;
+      };
+      mkGal(galA, galB); mkGal(galB, galC);
+      const trestle = B.MeshBuilder.CreateBox("trestle", { width: 0.35, height: 1, depth: 1.4 }, scene); trestle.material = steelBlue;
+      for (let k = 1; k < 5; k++) { const p = B.Vector3.Lerp(galB, galC, k / 5); trestle.thinInstanceAdd(B.Matrix.Scaling(1, p.y - 0.9, 1).multiply(B.Matrix.Translation(p.x, (p.y - 0.9) / 2, p.z))); }
+      const coalBelt = new PP.Flow(ctx, { path: [galA.add(V3(0, 0.3, 0)), galB.add(V3(0, 0.3, 0)), galC.add(V3(0, 0.3, 0))], count: 70, size: 0.32, color: "#2a2a2a", speed: 3 });
+      ctx.label("석탄 야적장", V3(-58, 5.4, -14));
+      ctx.label("스태커·리클레이머", V3(-52, 8.6, -2));
+      ctx.label("컨베이어", V3(-38, 13, 8));
+      ctx.label("석탄 저장조", V3(-34, 21.8, -6));
       const mill = B.MeshBuilder.CreateCylinder("mill", { height: 4, diameter: 3, tessellation: 20 }, scene);
       mill.position.set(-34, 2, -1); mill.material = M.mat("millMat", { color: "#6a7f8f", spec: 0.3 });
       PP.info(mill, "미분기", "석탄을 밀가루처럼 곱게 갈아 공기에 실어 버너로 보낸다. 가루가 고울수록 빨리, 완전히 탄다.");
-      PP.makePipe(ctx, "conv", [V3(-40, 4.5, -3), V3(-35, 4.6, -1.5)], 0.35, M.darkSteel);
       const coalPath = [V3(-34, 4, -1), V3(-34, 6, -1), V3(-30.5, 6, -1), V3(-30.5, 5.5, 0), V3(bx - bw / 2 - 1, 5.5, 0)];
       PP.makePipe(ctx, "coalPipe", coalPath, 0.35, M.mat("pipeGlassGrey", { color: "#c8d2da", alpha: 0.35 }));
       const coalFlow = new PP.Flow(ctx, { path: PP.roundPath(coalPath, 1.2), count: 40, size: 0.2, color: "#3a3a3a", speed: 3 });
       ctx.label("미분기", V3(-34, 4.6, -1));
-      ctx.label("석탄", V3(-44, 5.6, -4));
-      // 굴뚝 + 집진·탈황
-      const stack = B.MeshBuilder.CreateCylinder("stack", { height: 46, diameterTop: 3, diameterBottom: 5, tessellation: 24 }, scene);
-      stack.position.set(bx, 23, 18); stack.material = M.mat("stackMat", { color: "#d9d4cc" });
-      const band = B.MeshBuilder.CreateCylinder("band", { height: 2, diameter: 3.4, tessellation: 24 }, scene);
-      band.position.set(bx, 43, 18); band.material = M.mat("bandMat", { color: "#c0392b" });
-      PP.info(stack, "굴뚝", "타고 남은 연소 가스를 높이 내보낸다. 이 기체에는 이산화 탄소가 많이 들어 있다 — 화력 발전의 가장 큰 단점.");
-      const esp = B.MeshBuilder.CreateBox("esp", { width: 7, height: 7, depth: 6 }, scene);
-      esp.position.set(bx, 3.5, 10.5); esp.material = M.mat("espMat", { color: "#8ea0ad", spec: 0.3 });
-      PP.info(esp, "집진기 · 탈황 설비", "연소 가스 속 먼지를 전기로 붙잡아 걸러 내고(전기 집진기), 석회석 물을 뿌려 황산화물을 없앤다(탈황).");
-      const duct = PP.makePipe(ctx, "duct", [V3(bx, bh, 4), V3(bx, bh + 2, 6), V3(bx, bh + 2, 8.5), V3(bx, 7.4, 8.5), V3(bx, 7.4, 10)], 1.1, M.mat("ductMat", { color: "#9aa3ab" }));
-      void duct;
+      // 배연 처리: 보일러 → 공기 예열기 → 전기 집진기 → 유인 송풍기 → 탈황 흡수탑 → 굴뚝
+      const SX = bx - 1, SZ = 30, SHH = 58;
+      const sprof = [];
+      for (let i = 0; i <= 12; i++) { const t = i / 12; sprof.push(V3(lerp(3.6, 2.0, Math.pow(t, 0.8)) + (t < 0.05 ? 0.7 * (1 - t / 0.05) : 0), t * SHH, 0)); }
+      const stack = B.MeshBuilder.CreateLathe("stack", { shape: sprof, tessellation: 48, cap: B.Mesh.NO_CAP }, scene);
+      stack.position.set(SX, 0, SZ); stack.material = M.mat("stackMat", { color: "#d9d4cc", spec: 0.1 });
+      const bandM = M.mat("bandMat", { color: "#c0392b", spec: 0.2 }), whiteM = M.mat("bandWhite", { color: "#f3f3f3", spec: 0.2 });
+      for (let k = 0; k < 4; k++) { const y0 = SHH - 2 - k * 2.4, r = lerp(3.6, 2.0, Math.pow(y0 / SHH, 0.8)) + 0.05; const b = B.MeshBuilder.CreateCylinder("band", { height: 2.4, diameter: 2 * r, tessellation: 48 }, scene); b.position.set(SX, y0 - 1.2, SZ); b.material = k % 2 ? whiteM : bandM; }
+      for (const py of [24, 42]) { const r = lerp(3.6, 2.0, Math.pow(py / SHH, 0.8)); const pl = B.MeshBuilder.CreateTorus("stackPlatform", { diameter: 2 * r + 1.2, thickness: 0.5, tessellation: 48 }, scene); pl.position.set(SX, py, SZ); pl.material = M.darkSteel; }
+      const aviM = M.mat("stackAvi", { color: "#550000", emissive: "#ff2010", unique: true });
+      for (let k = 0; k < 4; k++) { const a = (k / 4) * TAU; const l = B.MeshBuilder.CreateSphere("stackLamp", { diameter: 0.5, segments: 8 }, scene); l.position.set(SX + 2.15 * Math.cos(a), SHH - 0.4, SZ + 2.15 * Math.sin(a)); l.material = aviM; }
+      PP.info(stack, "굴뚝", "높이 150 m 가 넘는 콘크리트 굴뚝. 걸러 낸 연소 가스를 높이 내보내 넓게 퍼지게 한다. 이 기체에는 이산화 탄소가 많이 들어 있다 — 화력 발전의 가장 큰 단점.");
+      // 공기 예열기
+      const aph = B.MeshBuilder.CreateCylinder("airHeater", { height: 3.2, diameter: 4.6, tessellation: 32 }, scene); aph.position.set(bx, 15, 9.5); aph.material = M.mat("aphMat", { color: "#8f8577", metal: true });
+      PP.info(aph, "공기 예열기", "굴뚝으로 나가는 뜨거운 연소 가스의 열로 버너에 넣을 공기를 미리 데운다. 천천히 도는 열교환 원판이 가스 쪽에서 열을 받아 공기 쪽에 넘겨준다.");
+      // 전기 집진기 (호퍼 · 정류기 집)
+      const espM = M.mat("espMat", { color: "#8ea0ad", spec: 0.3 });
+      const esp = B.MeshBuilder.CreateBox("esp", { width: 10, height: 8, depth: 7 }, scene); esp.position.set(bx - 1, 9.5, 18); esp.material = espM;
+      const hop = B.MeshBuilder.CreateCylinder("espHopper", { height: 3.4, diameterTop: 3.2, diameterBottom: 0.6, tessellation: 4 }, scene); hop.material = espM;
+      for (const dx of [-3.4, 0, 3.4]) for (const dz of [-1.7, 1.7]) hop.thinInstanceAdd(B.Matrix.RotationY(Math.PI / 4).multiply(B.Matrix.Translation(bx - 1 + dx, 3.8, 18 + dz)));
+      const espLeg = B.MeshBuilder.CreateBox("espLeg", { width: 0.4, height: 5.5, depth: 0.4 }, scene); espLeg.material = steelBlue;
+      for (const dx of [-4.8, 0, 4.8]) for (const dz of [-3.3, 3.3]) espLeg.thinInstanceAdd(B.Matrix.Translation(bx - 1 + dx, 2.75, 18 + dz));
+      const tr = B.MeshBuilder.CreateBox("espTR", { width: 1.4, height: 1, depth: 1.4 }, scene); tr.material = M.mat("trMat", { color: "#d5d9de", spec: 0.3 });
+      for (const dx of [-3.4, 0, 3.4]) tr.thinInstanceAdd(B.Matrix.Translation(bx - 1 + dx, 14, 18));
+      PP.info(esp, "전기 집진기", "연소 가스가 높은 전압의 전극 사이를 지날 때 먼지 알갱이가 전하를 띠어 판에 달라붙는다. 판을 두드려 떨어진 재(비산재)는 아래 깔때기(호퍼)로 모아 시멘트 원료로 쓴다. 먼지를 99.9 % 이상 걸러 낸다.");
+      // 유인 송풍기
+      const fan = B.MeshBuilder.CreateCylinder("idFan", { height: 1.6, diameter: 4, tessellation: 32 }, scene); fan.rotation.x = Math.PI / 2; fan.position.set(bx + 6.5, 2.6, 22.5); fan.material = M.mat("fanMat", { color: "#3d6e9a", spec: 0.4 });
+      const fanMotor = B.MeshBuilder.CreateBox("idFanMotor", { width: 2, height: 1.8, depth: 1.8 }, scene); fanMotor.position.set(bx + 6.5, 1.4, 20.4); fanMotor.material = M.mat("fanMat", {});
+      PP.info(fan, "유인 송풍기", "보일러 안을 대기압보다 조금 낮게 유지하도록 연소 가스를 빨아내어 탈황 설비와 굴뚝으로 보낸다.");
+      // 탈황 흡수탑
+      const fgd = B.MeshBuilder.CreateCylinder("fgd", { height: 22, diameter: 7.2, tessellation: 40 }, scene); fgd.position.set(bx + 12, 11, 28); fgd.material = M.mat("fgdMat", { color: "#cfd6dc", spec: 0.3 });
+      const fgdTop = B.MeshBuilder.CreateCylinder("fgdTop", { height: 2, diameterTop: 2, diameterBottom: 7.2, tessellation: 40 }, scene); fgdTop.position.set(bx + 12, 23, 28); fgdTop.material = fgd.material;
+      for (const y of [8, 12, 16]) { const r = B.MeshBuilder.CreateTorus("sprayHeader", { diameter: 7.6, thickness: 0.3, tessellation: 40 }, scene); r.position.set(bx + 12, y, 28); r.material = M.darkSteel; }
+      const lime = B.MeshBuilder.CreateCylinder("limeTank", { height: 6, diameter: 3.4, tessellation: 24 }, scene); lime.position.set(bx + 18, 3, 22); lime.material = M.mat("limeMat", { color: "#e9ece6", spec: 0.2 });
+      PP.info(fgd, "탈황 흡수탑", "연소 가스에 석회석을 푼 물(석회석 슬러리)을 비처럼 뿌려 황산화물(SO₂)을 붙잡는다. 산성비의 원인을 없애는 설비이며, 부산물로 석고(석고 보드 원료)가 나온다.");
+      PP.info(lime, "석회석 슬러리 탱크", "탈황에 쓰는 석회석 가루를 물에 푼 것을 담아 둔다.");
+      // 연소 가스 덕트 (흐르는 연기 무늬)
+      const flue1 = PP.makeFluidPipe(ctx, "flue1", [V3(bx, bh + 0.5, 3), V3(bx, bh + 3, 3), V3(bx, bh + 3, 9.5), V3(bx, 16.6, 9.5)], { radius: 1.3, steam: true, color: "#8c8c8c", glass: "#7d8790", speed: 2.4, round: 1.6 });
+      const flue2 = PP.makeFluidPipe(ctx, "flue2", [V3(bx, 13.4, 9.5), V3(bx, 11, 11.5), V3(bx - 1, 11, 14.5)], { radius: 1.2, steam: true, color: "#8c8c8c", glass: "#7d8790", speed: 2.4, round: 1.2 });
+      const flue3 = PP.makeFluidPipe(ctx, "flue3", [V3(bx + 4, 9.5, 18), V3(bx + 6.5, 6, 20), V3(bx + 6.5, 3.4, 21.7)], { radius: 1.0, steam: true, color: "#9a9a9a", glass: "#7d8790", speed: 2.4, round: 1.0 });
+      const flue4 = PP.makeFluidPipe(ctx, "flue4", [V3(bx + 6.5, 2.6, 23.3), V3(bx + 6.5, 2.6, 26), V3(bx + 8.4, 4, 28)], { radius: 1.0, steam: true, color: "#a9a9a9", glass: "#7d8790", speed: 2.4, round: 1.0 });
+      const flue5 = PP.makeFluidPipe(ctx, "flue5", [V3(bx + 12, 24, 28), V3(bx + 12, 27, 28), V3(SX + 2.6, 27, SZ), V3(SX + 1.6, 22, SZ)], { radius: 1.0, steam: true, color: "#d8dde2", glass: "#7d8790", speed: 2.4, round: 1.4 });
+      const flues = [flue1, flue2, flue3, flue4, flue5];
       const smoke = PP.particles(ctx, {
-        emitter: V3(bx, 46.5, 18), min: V3(-0.8, 0, -0.8), max: V3(0.8, 0, 0.8), capacity: 600, rate: 30,
-        minSize: 1.5, maxSize: 3, grow: 2.5, minLife: 3, maxLife: 6, c1: "#a9a9a9aa", c2: "#8a8a8a88", dead: "#80808000",
+        emitter: V3(SX, SHH + 0.3, SZ), min: V3(-1, 0, -1), max: V3(1, 0, 1), capacity: 600, rate: 30, tex: ctx.cloud || (ctx.cloud = PP.cloudTexture(scene)), spin: 0.3,
+        minSize: 2, maxSize: 3.6, grow: 2.6, minLife: 3, maxLife: 6, c1: "#eef1f4b0", c2: "#d8dde2a0", dead: "#d0d5da00",
         d1: V3(0.2, 1, -0.1), d2: V3(0.8, 1.5, 0.3), p0: 1.5, p1: 2.5,
       });
-      ctx.label("굴뚝", V3(bx, 47.5, 18));
-      ctx.label("집진·탈황", V3(bx, 7.8, 10.5));
+      ctx.label("굴뚝", V3(SX, SHH + 1.5, SZ));
+      ctx.label("공기 예열기", V3(bx - 2.6, 16.6, 9.5));
+      ctx.label("전기 집진기", V3(bx - 1, 15.4, 14.5));
+      ctx.label("유인 송풍기", V3(bx + 6.5, 4.8, 22.5));
+      ctx.label("탈황 흡수탑", V3(bx + 12, 24.5, 28));
 
       /* 주 증기관: 드럼 → 터빈 입구 */
       const steamPath = [V3(bx + 3, bh - 1, 1.5), V3(bx + 3, bh + 2.2, 1.5), V3(-6.4, bh + 2.2, 0), V3(-6.4, AX + 1.6, 0)];
@@ -238,11 +389,13 @@
         defaultCam: "all",
         graphNote: "발전기 세 코일(A·B·C)의 기전력. 3600 rpm(1초에 60바퀴)이라 실제로는 1초에 60번 진동한다. 화면의 회전은 1/120 속도.",
         cams: {
-          all: { label: "전체", target: [-6, 9, 4], alpha: -Math.PI / 2 - 0.42, beta: 1.08, radius: 92 },
+          all: { label: "전체", target: [-14, 12, 8], alpha: -Math.PI / 2 - 0.42, beta: 1.08, radius: 118 },
           boiler: { label: "보일러 속", target: [bx, 12, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.32, radius: 36 },
           turbine: { label: "터빈 속", target: [-1, AX, 0], alpha: -Math.PI / 2 - 0.38, beta: 0.95, radius: 17 },
           gen: { label: "발전기 속", target: [10.4, AX, 0], alpha: -Math.PI / 2 + 0.35, beta: 0.95, radius: 13 },
           cond: { label: "복수기", target: [3, 3.5, 0], alpha: -Math.PI / 2 - 0.15, beta: 1.3, radius: 16 },
+          yard: { label: "석탄 야적장", target: [-46, 6, -2], alpha: -Math.PI / 2 - 0.7, beta: 1.05, radius: 48 },
+          flue: { label: "배연 처리", target: [-20, 14, 22], alpha: -Math.PI / 2 - 1.1, beta: 1.15, radius: 55 },
           tower: { label: "냉각탑", target: [14, 12, 28], alpha: -Math.PI / 2 - 0.3, beta: 1.2, radius: 60 },
         },
         update(dt) {
@@ -259,6 +412,10 @@
           wtMat.emissiveColor.set(0.5 * s.flow, 0.12 * s.flow, 0.02);
           shMat.emissiveColor.set(0.7 * s.flow, 0.18 * s.flow, 0.05 * s.flow);
           smoke.emitRate = 45 * f;
+          for (const fl of flues) fl.update(dt, 0.2 + f, clamp(f * 1.4, 0, 1));
+          wheel.rotation.z += dt * 0.8; coalBelt.update(dt, 0.4 + f);
+          sr.position.z = -4 + 8 * Math.sin(performance.now() / 9000);
+          aviM.emissiveColor.set(Math.sin(performance.now() / 300) > 0.2 ? 1 : 0.15, 0.08, 0.04);
           ct.update(dt, s.flow);
           for (const fl of [steamFlow, fwFlow, warmFlow, coolFlow]) fl.update(dt, 0.2 + s.flow, clamp(s.flow * 1.4, 0, 1));
           drumWater.update(dt);
