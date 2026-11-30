@@ -317,7 +317,7 @@
       const line = document.createElement("div"); line.className = "tag-line";
       const dot = document.createElement("div"); dot.className = "tag-dot";
       this.host.append(line, dot, el);
-      const it = { el, line, dot, pos, node: o.node || null, off: o.off ?? 34, w: 0, h: 0, occ: false,
+      const it = { el, line, dot, pos, node: o.node || null, off: o.off ?? 34, maxDist: o.maxDist || 0, w: 0, h: 0, occ: false,
         set: (t) => { if (el.textContent !== t) { el.textContent = t; it.w = 0; } } };
       this.items.push(it);
       return it;
@@ -345,7 +345,8 @@
           it.occ = !!(hit && hit.hit);
         }
         B.Vector3.ProjectToRef(wp, B.Matrix.IdentityReadOnly, tm, vp, tmp);
-        const ok = this.visible && tmp.z > 0 && tmp.z < 1 && !it.hidden && !it.occ;
+        const far = it.maxDist && B.Vector3.Distance(camPos, wp) > it.maxDist;
+        const ok = this.visible && tmp.z > 0 && tmp.z < 1 && !it.hidden && !it.occ && !far;
         it.el.style.display = it.line.style.display = it.dot.style.display = ok ? "" : "none";
         if (!ok) continue;
         it.ax = (tmp.x * cw) / w; it.ay = (tmp.y * ch) / h; it.depth = tmp.z;
