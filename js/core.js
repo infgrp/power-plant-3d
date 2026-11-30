@@ -118,6 +118,8 @@
     return accToMesh(name, acc, scene);
   }
 
+  PP.arcPart = shellPart;
+
   /* ctx.shells 에 등록 → 단면 보기 스위치가 잘린 조각을 숨기거나(절개) 반투명으로 보여 준다 */
   PP.makeShell = function (ctx, name, o) {
     const scene = ctx.scene;
@@ -179,7 +181,8 @@
       this.density = 1;
       if (o.path) this.setPath(o.path);
       const mesh = B.MeshBuilder.CreateSphere("flow", { diameter: o.size || 0.22, segments: 5 }, ctx.scene);
-      mesh.material = ctx.M.mat("flow-" + (o.color || "#fff") + (o.glow ? "g" : ""), { color: o.color || "#ffffff", unlit: true });
+      mesh.material = ctx.M.mat("flow-" + (o.color || "#fff") + (o.glow ? "g" : "") + (o.alpha ? "a" + o.alpha : ""), { color: o.color || "#ffffff", unlit: true });
+      if (o.alpha) { mesh.material.alpha = o.alpha; mesh.material.disableDepthWrite = true; }
       if (o.parent) mesh.parent = o.parent;
       mesh.isPickable = false;
       mesh.alwaysSelectAsActiveMesh = true;
@@ -337,7 +340,8 @@
   };
   PP.particles = function (ctx, o) {
     const ps = new B.ParticleSystem(o.name || "ps", o.capacity || 600, ctx.scene);
-    ps.particleTexture = ctx.puff;
+    ps.particleTexture = o.tex || ctx.puff;
+    if (o.spin) { ps.minInitialRotation = 0; ps.maxInitialRotation = Math.PI * 2; ps.minAngularSpeed = -o.spin; ps.maxAngularSpeed = o.spin; }
     ps.emitter = o.emitter;
     ps.minEmitBox = o.min || V3(-0.5, 0, -0.5);
     ps.maxEmitBox = o.max || V3(0.5, 0, 0.5);
@@ -386,11 +390,34 @@
       thickness: 0.05 * R, gap: o.gap || PP.GAP_H, mat: o.casingMat || M.paint,
     });
     casing.node.parent = root;
-    const yoke = PP.makeShell(ctx, "gen-yoke", {
-      profile: [[-0.42 * L, rYoke + 0.09 * R], [0.42 * L, rYoke + 0.09 * R]],
-      thickness: 0.09 * R, gap: o.gap || PP.GAP_H, mat: M.lam, cutMat: M.mat("lamCut", { color: "#8a96a3", alpha: 0.12 }),
-    });
-    yoke.node.parent = root;
+    let yoke;
+    if (o.detail) {
+      // 얇은 강판을 겹겹이 쌓은 철심: 조각마다 사이를 띄워 줄무늬가 보이게
+      const nl = 22, lamDark = M.mat("lamDark", { color: "#4c5560", metal: true, double: true });
+      const lamNode = new B.TransformNode("lamStack", scene); lamNode.parent = root;
+      for (let i = 0; i < nl; i++) {
+        const xa = -0.42 * L + (0.84 * L * i) / nl, xb = xa + ((0.84 * L) / nl) * 0.82;
+        const sl = PP.makeShell(ctx, "gen-lam", { profile: [[xa, rYoke + 0.1 * R], [xb, rYoke + 0.1 * R]], thickness: 0.11 * R, gap: o.gap || PP.GAP_H,
+          mat: i % 2 ? M.lam : lamDark, cutMat: M.mat("lamCut", { color: "#8a96a3", alpha: 0.12 }), tess: 72 });
+        sl.node.parent = lamNode;
+      }
+      yoke = { node: lamNode };
+      // 끝 덮개(엔드 실드)
+      for (const sg of [1, -1]) {
+        const prof = [[0.5 * L, 0.93 * R], [0.5 * L + 0.14 * R, 0.84 * R], [0.5 * L + 0.28 * R, 0.55 * R], [0.5 * L + 0.34 * R, 0.16 * R]].map(([x, r]) => [sg * x, r]);
+        if (sg < 0) prof.reverse();
+        const eg = o.gap || PP.GAP_H;
+        const es = PP.makeShell(ctx, "gen-end", { profile: prof, thickness: 0.04 * R, gap: [eg[0] - 0.5, eg[1] + 0.55], mat: o.casingMat || M.paint });
+        es.node.parent = root;
+        PP.info(es.node, "끝 덮개 (엔드 실드)", "발전기 양 끝을 막고 축을 받치는 베어링을 품는 덮개. 안쪽 공기가 돌며 열을 식힌다.");
+      }
+    } else {
+      yoke = PP.makeShell(ctx, "gen-yoke", {
+        profile: [[-0.42 * L, rYoke + 0.09 * R], [0.42 * L, rYoke + 0.09 * R]],
+        thickness: 0.09 * R, gap: o.gap || PP.GAP_H, mat: M.lam, cutMat: M.mat("lamCut", { color: "#8a96a3", alpha: 0.12 }),
+      });
+      yoke.node.parent = root;
+    }
     PP.info(casing.node, "발전기 외피", "고정자(바깥에 고정된 철심과 코일)를 감싸는 통. 대형 발전기는 속을 수소 기체로 채워 열을 식힌다. 잘라 낸 부분으로 안쪽 회전자가 보인다.");
     PP.info(yoke.node, "고정자 철심", "얇은 규소 강판을 겹겹이 쌓아 만든 철심. 자기장이 잘 지나가게 하는 길이며, 맴돌이 전류로 인한 손실을 줄이려고 얇게 나누어 쌓는다.");
 
@@ -408,6 +435,14 @@
       tooth.thinInstanceAdd(m);
     }
     PP.info(tooth, "고정자 치", "코일을 감는 철심의 이. 회전자 극에서 나온 자기력선이 이 치를 지나 코일을 꿰뚫는다.");
+    if (o.detail) {
+      // 치 끝(넓어지는 머리)
+      const tipW = 2 * Math.sin(pitch / 2) * rGap * 0.78;
+      const tip = B.MeshBuilder.CreateBox("toothTip", { width: 0.84 * L, height: 0.05 * R, depth: tipW }, scene);
+      tip.material = M.lam; tip.parent = root;
+      for (let k = 0; k < nCoil; k++) tip.thinInstanceAdd(B.Matrix.Translation(0, rGap + 0.025 * R, 0).multiply(B.Matrix.RotationX(k * pitch)));
+      PP.info(tip, "치 끝", "회전자와 마주 보는 치의 넓은 머리. 회전자와의 좁은 틈(공극)을 지나는 자기장이 코일 쪽으로 잘 모이게 한다.");
+    }
     const turns = o.turns || 3;
     for (let k = 0; k < nCoil; k++) {
       const a = k * pitch;
@@ -416,14 +451,19 @@
       // 치를 감싸는 사각 코일 (반지름 방향으로 몇 바퀴 쌓음)
       const lx = 0.42 * L + 0.05 * R, lz = toothW / 2 + 0.045 * R;
       const path = [];
-      for (let t = 0; t < turns; t++) {
-        const r = rGap + 0.18 * toothLen + (t / Math.max(1, turns - 1)) * 0.55 * toothLen;
-        const pts = [V3(-lx, r, -lz), V3(lx, r, -lz), V3(lx, r, lz), V3(-lx, r, lz), V3(-lx, r, -lz)];
-        if (t === 0) path.push(pts[0]);
-        for (let q = 1; q < pts.length; q++) path.push(pts[q]);
+      const layers = o.detail ? 2 : 1, wr = o.detail ? 0.022 * R : 0.032 * R;
+      for (let ly = 0; ly < layers; ly++) {
+        const lzz = lz + ly * 2.3 * wr, lxx = lx + ly * 2.3 * wr;
+        for (let t0 = 0; t0 < turns; t0++) {
+          const t = ly % 2 ? turns - 1 - t0 : t0;
+          const r = rGap + 0.16 * toothLen + (t / Math.max(1, turns - 1)) * 0.6 * toothLen;
+          const pts = [V3(-lxx, r, -lzz), V3(lxx, r, -lzz), V3(lxx, r, lzz), V3(-lxx, r, lzz), V3(-lxx, r, -lzz)];
+          if (!path.length) path.push(pts[0]);
+          for (let q = 1; q < pts.length; q++) path.push(pts[q]);
+        }
       }
       const rp = PP.roundPath(path, 0.07 * R, 3);
-      const tube = B.MeshBuilder.CreateTube("coil" + k, { path: rp, radius: 0.032 * R, tessellation: 8, cap: B.Mesh.CAP_ALL }, scene);
+      const tube = B.MeshBuilder.CreateTube("coil" + k, { path: rp, radius: wr, tessellation: 8, cap: B.Mesh.CAP_ALL }, scene);
       const cm = M.mat("coilMat" + k, { color: "#c8773a", metal: true, unique: true });
       tube.material = cm;
       tube.parent = root;
@@ -450,13 +490,28 @@
       const body = B.MeshBuilder.CreateBox("pole", { width: 0.8 * L, height: rPole - 0.22 * R, depth: pw }, scene);
       body.position = P(0, 0.22 * R + (rPole - 0.22 * R) / 2 - 0.04 * R, a);
       body.rotation.x = a; body.material = M.darkSteel; body.parent = rotor;
-      const shoe = B.MeshBuilder.CreateBox("shoe", { width: 0.8 * L, height: 0.07 * R, depth: shoeW }, scene);
-      shoe.position = P(0, rPole - 0.035 * R, a);
-      shoe.rotation.x = a; shoe.material = isN ? M.north : M.south; shoe.parent = rotor;
+      let shoe;
+      if (o.detail) {
+        const dA = shoeW / 2 / rPole;
+        shoe = PP.arcPart("shoe", [[-0.4 * L, rPole], [0.4 * L, rPole]], 0.075 * R, a - dA, a + dA, 64, scene);
+      } else {
+        shoe = B.MeshBuilder.CreateBox("shoe", { width: 0.8 * L, height: 0.07 * R, depth: shoeW }, scene);
+        shoe.position = P(0, rPole - 0.035 * R, a);
+        shoe.rotation.x = a;
+      }
+      shoe.material = isN ? M.north : M.south; shoe.parent = rotor;
       // 계자 코일 (극을 감은 구리)
       const fl = 0.4 * L, fz = pw / 2 + 0.04 * R, fr = 0.3 * R;
-      const fpath = PP.roundPath([V3(-fl, 0, -fz), V3(fl, 0, -fz), V3(fl, 0, fz), V3(-fl, 0, fz), V3(-fl, 0, -fz)], 0.05 * R, 3);
-      const fc = B.MeshBuilder.CreateTube("fieldcoil", { path: fpath, radius: 0.045 * R, tessellation: 8 }, scene);
+      const fraw = [];
+      const fturns = o.detail ? 4 : 1;
+      for (let t = 0; t < fturns; t++) {
+        const dy = o.detail ? (t - (fturns - 1) / 2) * 0.055 * R : 0;
+        const pts = [V3(-fl, dy, -fz), V3(fl, dy, -fz), V3(fl, dy, fz), V3(-fl, dy, fz), V3(-fl, dy, -fz)];
+        if (!fraw.length) fraw.push(pts[0]);
+        for (let q = 1; q < pts.length; q++) fraw.push(pts[q]);
+      }
+      const fpath = PP.roundPath(fraw, 0.05 * R, 3);
+      const fc = B.MeshBuilder.CreateTube("fieldcoil", { path: fpath, radius: (o.detail ? 0.028 : 0.045) * R, tessellation: 8 }, scene);
       fc.material = M.copper; fc.parent = rotor;
       fc.position = P(0, fr, a); fc.rotation.x = a;
       PP.info(shoe, isN ? "회전자 N극" : "회전자 S극", "회전자는 전자석이다. 극을 감은 계자 코일에 직류(여자 전류)를 흘려 N극·S극을 만든다. 터빈이 축을 돌리면 이 자석이 함께 돌아 고정자 코일을 지나는 자기장이 바뀐다.");
@@ -467,11 +522,35 @@
     PP.info(core, "회전자 철심", "회전자의 몸통. 극에서 나온 자기력선이 이 철심을 통해 되돌아온다.");
 
     // 슬립 링
+    const ringX = [];
     for (let s = 0; s < 2; s++) {
+      const rx = o.ringX !== undefined ? o.ringX - s * 0.16 * R : -L / 2 - 0.12 * R - s * 0.14 * R;
+      ringX.push(rx);
       const ring = B.MeshBuilder.CreateTorus("slip", { diameter: 0.34 * R, thickness: 0.07 * R, tessellation: 24 }, scene);
-      ring.rotation.z = Math.PI / 2; ring.position.x = -L / 2 - 0.12 * R - s * 0.14 * R;
+      ring.rotation.z = Math.PI / 2; ring.position.x = rx;
       ring.material = M.copper; ring.parent = rotor;
       PP.info(ring, "슬립 링", "회전하는 계자 코일에 직류를 넣어 주는 고리. 고정된 브러시가 링에 닿아 전류를 전한다.");
+      if (o.detail) {
+        const brush = B.MeshBuilder.CreateBox("brush", { width: 0.07 * R, height: 0.12 * R, depth: 0.08 * R }, scene);
+        brush.position.set(rx, 0.205 * R + 0.06 * R, 0); brush.material = M.mat("carbon", { color: "#1d1f22", spec: 0.2 }); brush.parent = root;
+        const holder = B.MeshBuilder.CreateBox("holder", { width: 0.1 * R, height: 0.1 * R, depth: 0.12 * R }, scene);
+        holder.position.set(rx, 0.205 * R + 0.17 * R, 0); holder.material = M.mat("brass", { color: "#c9a24a", metal: true }); holder.parent = root;
+        const lead = B.MeshBuilder.CreateTube("lead", { path: [V3(rx, 0.43 * R, 0), V3(rx, 0.62 * R, 0), V3(rx - 0.25 * R, 0.62 * R, 0.0)], radius: 0.012 * R }, scene);
+        lead.material = s ? M.mat("leadRed", { color: "#c0392b" }) : M.mat("leadBlk", { color: "#222222" }); lead.parent = root;
+        PP.info(brush, "탄소 브러시", "용수철로 슬립 링에 눌러 붙인 탄소 덩어리. 미끄러지며 닿아 있어서, 도는 링에 직류(여자 전류)를 흘려 넣을 수 있다.");
+      }
+    }
+    if (o.detail) {
+      // 축에 달린 냉각 팬
+      const fan = new B.TransformNode("fan", scene); fan.parent = rotor; fan.position.x = 0.45 * L;
+      const fh = B.MeshBuilder.CreateCylinder("fanHub", { height: 0.08 * R, diameter: 0.34 * R }, scene);
+      fh.rotation.z = Math.PI / 2; fh.material = M.darkSteel; fh.parent = fan;
+      for (let i = 0; i < 10; i++) {
+        const bl = B.MeshBuilder.CreateBox("fanBlade", { width: 0.07 * R, height: 0.26 * R, depth: 0.02 * R }, scene);
+        bl.bakeTransformIntoVertices(B.Matrix.RotationY(0.5).multiply(B.Matrix.Translation(0, 0.27 * R, 0)).multiply(B.Matrix.RotationX((i / 10) * TAU)));
+        bl.material = M.mat("fanMat", { color: "#9aa6b2", metal: true }); bl.parent = fan;
+        PP.info(bl, "냉각 팬", "회전자와 함께 돌며 발전기 안으로 공기를 불어 코일과 철심의 열을 식힌다. 전류가 흐르는 코일과 맴돌이 전류 때문에 열이 난다.");
+      }
     }
 
     // 자기력선 (회전자와 함께 돈다): 극 j → j+1, N 에서 나와 S 로
@@ -514,7 +593,7 @@
     ctx.fieldLines.push(fieldLines);
 
     const api = {
-      root, rotor, coils, poles: p, L, R, theta: 0, omega: 0, drive: 0,
+      root, rotor, coils, poles: p, L, R, ringX, theta: 0, omega: 0, drive: 0,
       /* θ: 기계 회전각(보이는 각), drive: 0..1 (코일 빛 세기 = 전류) */
       update(theta, drive, omegaSign = 1) {
         this.theta = theta; this.drive = drive;
@@ -596,7 +675,7 @@
 
     // 증기 알갱이 (날개 사이 고리 모양 통로를 따라 약간 소용돌이치며)
     const steam = new Flow(ctx, {
-      count: o.steamCount || 160, size: 0.13, color: o.steamColor || "#f2fbff",
+      count: o.steamCount || 320, size: 0.15, color: o.steamColor || "#f2fbff", alpha: 0.5,
       fn: (u, s, out) => {
         const x = lerp(x0 - 0.3, x1 + 0.3, u);
         const r = rShaft + 0.2 + (rOut(x) - rShaft - 0.1) * (0.12 + 0.8 * s.a);
@@ -727,11 +806,34 @@
     fill.material = ctx.M.mat("fillMat", { color: "#8aa3b3", alpha: 0.55 });
     PP.info(fill, "냉각탑 충전재", "복수기에서 데워진 냉각수를 위에서 뿌리면 얇은 막이 되어 흘러내리며 아래에서 올라오는 공기에 열을 준다. 물 일부가 증발하며 많은 열을 가져가 남은 물이 식는다.");
     PP.info(s.node, "냉각탑", "복수기에서 증기를 식히느라 데워진 냉각수를 다시 식히는 탑. 위로 나오는 흰 구름은 연기가 아니라 수증기가 식어 생긴 작은 물방울이다. 열기관은 열의 일부를 반드시 낮은 온도 쪽으로 버려야 한다(열역학 제2법칙) — 이 탑이 그 열을 버리는 곳이다.");
+    if (!ctx.cloud) ctx.cloud = PP.cloudTexture(ctx.scene);
+    // 수증기 기둥: 진한 아랫부분 + 바람에 밀려 퍼지는 윗부분
     const vapor = PP.particles(ctx, {
-      emitter: at.add(V3(0, H, 0)), min: V3(-R1 * 0.7, 0, -R1 * 0.7), max: V3(R1 * 0.7, 0, R1 * 0.7),
-      minSize: 3, maxSize: 7, grow: 2.2, minLife: 3, maxLife: 6, rate: 40, p0: 1.5, p1: 3,
-      c1: "#ffffffaa", c2: "#e8f1f8aa", d1: V3(-0.2, 1, -0.2), d2: V3(0.5, 1.4, 0.3), capacity: 500,
+      emitter: at.add(V3(0, H - 0.5, 0)), min: V3(-R1 * 0.65, 0, -R1 * 0.65), max: V3(R1 * 0.65, 0, R1 * 0.65), tex: ctx.cloud, spin: 0.25,
+      minSize: 4, maxSize: 8, grow: 2.6, minLife: 4, maxLife: 8, rate: 40, p0: 2.2, p1: 3.6, gravity: V3(0.9, 0.25, 0.1),
+      c1: "#ffffffd0", c2: "#eef3f7c0", dead: "#e8eef200", d1: V3(-0.25, 1, -0.25), d2: V3(0.35, 1.3, 0.3), capacity: 900,
     });
-    return { shell: s, vapor, top: at.add(V3(0, H, 0)), fill };
+    vapor.addColorGradient(0, B.Color4.FromHexString("#ffffffd8"));
+    vapor.addColorGradient(0.5, B.Color4.FromHexString("#f1f5f8a0"));
+    vapor.addColorGradient(1, B.Color4.FromHexString("#e6ecf000"));
+    // 충전재 아래로 떨어지는 냉각수 (빗줄기)
+    const rain = PP.particles(ctx, {
+      emitter: at.add(V3(0, 2.3, 0)), min: V3(-R0 * 0.62, 0, -R0 * 0.62), max: V3(R0 * 0.62, 0, R0 * 0.62),
+      minSize: 0.08, maxSize: 0.16, minLife: 0.35, maxLife: 0.5, rate: 700, p0: 0.5, p1: 1, gravity: V3(0, -14, 0),
+      c1: "#cfe9ffcc", c2: "#9fd2ffaa", dead: "#9fd2ff00", d1: V3(0, -1, 0), d2: V3(0, -1, 0), capacity: 900,
+    });
+    rain.billboardMode = B.ParticleSystem.BILLBOARDMODE_STRETCHED;
+    // 바닥 물받이
+    const basin = PP.makeWater(ctx, { x0: at.x - 6.6, x1: at.x + 6.6, z0: at.z - 6.6, z1: at.z + 6.6, nx: 40, nz: 40, level: 0.55, deep: "#0c4466", shallow: "#2a8db0", alpha: 0.92, crestFoam: 0.2,
+      waves: [{ dir: [1, 0.4], A: 0.04, L: 1.6, T: 0.9 }, { dir: [-0.5, 1], A: 0.03, L: 1.1, T: 0.8, phase: 2 }, { dir: [0.2, -1], A: 0.025, L: 0.8, T: 0.7, phase: 4 }] });
+    basin.mesh.position.y = 0;
+    PP.info(basin.mesh, "냉각탑 물받이", "충전재를 지나며 식은 냉각수가 모이는 곳. 여기서 다시 복수기로 보낸다.");
+    basin.mesh.isPickable = true;
+    const update = (dt, f) => {
+      vapor.emitRate = 55 * f;
+      rain.emitRate = 900 * f;
+      basin.update(dt);
+    };
+    return { shell: s, vapor, rain, basin, update, top: at.add(V3(0, H, 0)), fill };
   };
 })();

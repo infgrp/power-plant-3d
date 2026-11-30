@@ -45,21 +45,31 @@
     const neck = B.MeshBuilder.CreateBox("neck", { width: x1 - (x1 - 3.4), height: 1.6, depth: 4.6 }, scene);
     neck.position.set(x1 - 1.4, o.deckY + 0.3, 0); neck.material = M.mat("neckGlass", { color: "#d8e6ef", alpha: 0.22 });
     neck.metadata = { noShadow: true };
-    const steamDown = new PP.Flow(ctx, { path: [V3(x1 - 1.4, AX - 1.2, 0), V3(x1 - 1.4, 3.4, 0)], count: 70, size: 0.16, color: "#f2fbff", spread: 2.2, speed: 3 });
-    const dropDown = new PP.Flow(ctx, { path: [V3((cx0 + cx1) / 2, 3.0, 0), V3((cx0 + cx1) / 2, 0.7, 0)], count: 60, size: 0.13, color: "#4aa8ff", spread: 2.6, speed: 2 });
+    if (!ctx.cloud) ctx.cloud = PP.cloudTexture(scene);
+    // 터빈에서 내려오는 증기 안개 → 냉각수 관에 닿아 물방울 → 바닥 물웅덩이(핫웰)
+    const haze = PP.particles(ctx, { emitter: V3(x1 - 1.4, o.deckY + 0.6, 0), min: V3(-1.6, 0, -2), max: V3(1.6, 0.4, 2), tex: ctx.cloud, spin: 0.6,
+      minSize: 0.9, maxSize: 1.9, grow: 1.6, minLife: 0.9, maxLife: 1.5, rate: 0, p0: 1.4, p1: 2.4, gravity: V3(0, -0.8, 0),
+      c1: "#ffffffb0", c2: "#e6f2ff90", dead: "#d8ecff00", d1: V3(-0.6, -1, -0.5), d2: V3(0.6, -1.4, 0.5), capacity: 500 });
+    const dropDown = new PP.Flow(ctx, { path: [V3((cx0 + cx1) / 2, 3.2, 0), V3((cx0 + cx1) / 2, 1.0, 0)], count: 90, size: 0.09, color: "#8fd0ff", spread: 2.8, speed: 2.6, alpha: 0.8 });
+    const pool = PP.makeWater(ctx, { x0: cx0 + 0.15, x1: cx1 - 0.15, z0: -3.05, z1: 3.05, nx: 40, nz: 30, level: 1.0, deep: "#0b4870", shallow: "#2a96c0", alpha: 0.9, crestFoam: 0.4,
+      waves: [{ dir: [1, 0.3], A: 0.03, L: 1.2, T: 0.7 }, { dir: [-0.4, 1], A: 0.025, L: 0.9, T: 0.6, phase: 2 }, { dir: [0.6, -1], A: 0.02, L: 0.6, T: 0.5, phase: 4 }] });
+    PP.makeWaterSkirt(ctx, pool, { p0: [cx0 + 0.15, -3.05], p1: [cx1 - 0.15, -3.05], bottom: 0.35, n: 40, alpha: 0.7, murk: 0.5 });
+    pool.mesh.isPickable = true;
+    PP.info(pool.mesh, "핫웰 (응축수)", "복수기 바닥에 모인 물. 증기가 냉각수 관에 닿아 물방울로 맺혀 떨어진 것으로, 급수 펌프가 다시 보일러로 보낸다.");
     ctx.label("복수기", V3(cx0 + 0.6, cy1 - 0.4, -3.4));
     ctx.label("터빈", V3((x0 + x1) / 2, AX + o.r1 + 1.6, -0.5), { cls: "big" });
     ctx.label("발전기", V3(o.genX, AX + o.genR + 1.2, 0), { cls: "big" });
     const api = {
-      turb, gen, steamDown, dropDown, theta: 0,
+      turb, gen, haze, dropDown, pool, theta: 0,
       update(dt, omegaVis, flow, drive) {
         this.theta += omegaVis * dt;
         turb.rotor.rotation.x = this.theta;
         gen.update(this.theta, drive);
         turb.steam.density = clamp(flow * 1.2, 0, 1);
         turb.steam.update(dt, 0.3 + flow);
-        steamDown.density = clamp(flow * 1.2, 0, 1); steamDown.update(dt, 0.3 + flow);
+        haze.emitRate = 170 * flow;
         dropDown.density = clamp(flow * 1.2, 0, 1); dropDown.update(dt, 0.3 + flow);
+        pool.update(dt);
       },
     };
     return api;
@@ -117,8 +127,20 @@
       }
       PP.info(wt, "수관 (물 벽)", "화로의 벽을 촘촘히 두른 관. 관 속의 물이 불꽃의 복사열을 받아 끓는다. 끓은 물과 증기는 위쪽 증기 드럼으로 올라간다.");
       // 증기 드럼, 과열기
-      const drum = B.MeshBuilder.CreateCylinder("drum", { height: 8, diameter: 2.4, tessellation: 32 }, scene);
-      drum.rotation.z = Math.PI / 2; drum.position.set(bx, bh - 2.2, 1.5); drum.material = M.steel;
+      const dY = bh - 2.2, dZ = 1.5;
+      const drumS = PP.makeShell(ctx, "drum", { profile: [[-4, 0.9], [-3.8, 1.2], [3.8, 1.2], [4, 0.9]], thickness: 0.1, gap: PP.GAP_H, mat: M.steel });
+      drumS.node.position.set(bx, dY, dZ);
+      const drum = drumS.node;
+      const drumWater = PP.makeWater(ctx, { x0: bx - 3.7, x1: bx + 3.7, z0: dZ - 0.95, z1: dZ + 0.95, nx: 60, nz: 16, level: dY + 0.1, deep: "#0b4a72", shallow: "#3aa4cc", alpha: 0.92, crestFoam: 1.2,
+        waves: [{ dir: [1, 0.2], A: 0.05, L: 0.9, T: 0.45 }, { dir: [-0.3, 1], A: 0.04, L: 0.6, T: 0.38, phase: 1 }, { dir: [0.7, -1], A: 0.035, L: 0.45, T: 0.33, phase: 3 }, { dir: [-1, -0.2], A: 0.03, L: 0.7, T: 0.4, phase: 5 }] });
+      PP.makeWaterSkirt(ctx, drumWater, { p0: [bx - 3.7, dZ - 0.95], p1: [bx + 3.7, dZ - 0.95], bottom: dY - 0.6, n: 60, alpha: 0.75, murk: 0.6 });
+      const bubbles = PP.particles(ctx, { emitter: V3(bx, dY - 0.7, dZ), min: V3(-3.5, 0, -0.7), max: V3(3.5, 0.3, 0.7), minSize: 0.06, maxSize: 0.16, minLife: 0.4, maxLife: 0.8,
+        rate: 0, p0: 1, p1: 1.8, c1: "#ffffffee", c2: "#d6f0ffcc", dead: "#ffffff00", d1: V3(-0.1, 1, -0.1), d2: V3(0.1, 1, 0.1), capacity: 400 });
+      const drumSteam = PP.particles(ctx, { emitter: V3(bx, dY + 0.3, dZ), min: V3(-3.4, 0, -0.6), max: V3(3.4, 0.3, 0.6), tex: ctx.cloud || (ctx.cloud = PP.cloudTexture(scene)), spin: 0.8,
+        minSize: 0.4, maxSize: 0.9, minLife: 0.5, maxLife: 0.9, rate: 0, p0: 0.6, p1: 1.2, c1: "#ffffffa0", c2: "#eef6ff80", dead: "#ffffff00",
+        d1: V3(0.3, 1, -0.2), d2: V3(1.2, 1.4, 0.2), capacity: 300 });
+      PP.info(drumWater.mesh, "증기 드럼 속 끓는 물", "수관에서 올라온 끓는 물과 증기가 드럼에서 나뉜다. 물은 다시 수관으로 내려가고, 위쪽에 모인 증기만 과열기와 터빈으로 간다.");
+      drumWater.mesh.isPickable = true;
       PP.info(drum, "증기 드럼", "끓는 물에서 증기만 분리하는 큰 원통. 물은 다시 수관으로 내려가고 증기는 과열기로 간다.");
       const sh = [];
       for (let i = 0; i < 9; i++) {
@@ -177,13 +199,11 @@
 
       /* 주 증기관: 드럼 → 터빈 입구 */
       const steamPath = [V3(bx + 3, bh - 1, 1.5), V3(bx + 3, bh + 2.2, 1.5), V3(-6.4, bh + 2.2, 0), V3(-6.4, AX + 1.6, 0)];
-      const sp = PP.makePipe(ctx, "steamPipe", steamPath, 0.6, M.mat("steamGlass", { color: "#ffb8a0", alpha: 0.3, spec: 0.8 }));
-      const steamFlow = new PP.Flow(ctx, { path: sp.path, count: 110, size: 0.22, color: "#ffffff", spread: 0.55, speed: 8 });
+      const steamFlow = PP.makeFluidPipe(ctx, "steamPipe", steamPath, { radius: 0.6, steam: true, color: "#ffffff", glass: "#c99d8c", speed: 3.2 });
       ctx.label("고온·고압 증기 540 °C", V3(-14, bh + 3.3, 0.8), { cls: "hot" });
       /* 급수관: 복수기 → 급수 펌프 → 보일러 */
       const fwPath = [V3(1, 0.8, 3.2), V3(1, 0.8, 6), V3(-6, 0.8, 6), V3(-15, 0.8, 6), V3(bx + bw / 2 + 0.2, 1.8, 3)];
-      const fp = PP.makePipe(ctx, "fwPipe", fwPath, 0.42, M.mat("waterGlass", { color: "#9fd4ff", alpha: 0.3 }));
-      const fwFlow = new PP.Flow(ctx, { path: fp.path, count: 80, size: 0.18, color: "#3e9bff", spread: 0.35, speed: 4 });
+      const fwFlow = PP.makeFluidPipe(ctx, "fwPipe", fwPath, { radius: 0.42, color: "#2a86d8", speed: 1.6 });
       const pump = B.MeshBuilder.CreateCylinder("pump", { height: 1.2, diameter: 1.8, tessellation: 20 }, scene);
       pump.position.set(-6, 0.9, 6); pump.material = M.mat("pumpMat", { color: "#2f6fb0", spec: 0.4 });
       const pmotor = B.MeshBuilder.CreateBox("pmotor", { width: 1.6, height: 1.2, depth: 1.2 }, scene);
@@ -197,10 +217,8 @@
       ctx.label("냉각탑", ct.top.add(V3(0, 1.5, 0)), { cls: "big" });
       const warm = [V3(7, 2.4, 2.5), V3(9, 2.4, 2.5), V3(9, 2.4, 22), V3(14, 5.6, 26)];
       const cool = [V3(14, 0.8, 22), V3(5, 0.8, 22), V3(5, 0.8, 3.2)];
-      const wp = PP.makePipe(ctx, "warmPipe", warm, 0.45, M.mat("warmGlass", { color: "#ffc59e", alpha: 0.3 }));
-      const cp = PP.makePipe(ctx, "coolPipe", cool, 0.45, M.mat("coolGlass", { color: "#a8dcff", alpha: 0.3 }));
-      const warmFlow = new PP.Flow(ctx, { path: wp.path, count: 70, size: 0.2, color: "#ff9a5a", spread: 0.3, speed: 4 });
-      const coolFlow = new PP.Flow(ctx, { path: cp.path, count: 60, size: 0.2, color: "#4ab4ff", spread: 0.3, speed: 4 });
+      const warmFlow = PP.makeFluidPipe(ctx, "warmPipe", warm, { radius: 0.45, color: "#c9784a", speed: 1.6 });
+      const coolFlow = PP.makeFluidPipe(ctx, "coolPipe", cool, { radius: 0.45, color: "#2a90d8", speed: 1.6 });
       ctx.label("데워진 냉각수", V3(9, 3.6, 14), { cls: "hot" });
       ctx.label("식은 냉각수", V3(5, 2, 14), { cls: "cool" });
 
@@ -241,8 +259,10 @@
           wtMat.emissiveColor.set(0.5 * s.flow, 0.12 * s.flow, 0.02);
           shMat.emissiveColor.set(0.7 * s.flow, 0.18 * s.flow, 0.05 * s.flow);
           smoke.emitRate = 45 * f;
-          ct.vapor.emitRate = 55 * s.flow;
-          for (const fl of [steamFlow, fwFlow, warmFlow, coolFlow]) { fl.density = clamp(s.flow * 1.3, 0, 1); fl.update(dt, 0.25 + s.flow); }
+          ct.update(dt, s.flow);
+          for (const fl of [steamFlow, fwFlow, warmFlow, coolFlow]) fl.update(dt, 0.2 + s.flow, clamp(s.flow * 1.4, 0, 1));
+          drumWater.update(dt);
+          bubbles.emitRate = 420 * f; drumSteam.emitRate = 90 * s.flow;
           coalFlow.density = f; coalFlow.update(dt, 0.3 + f);
           const pd = s.P / rated.P;
           for (const fl of grid.flows) { fl.density = pd; fl.update(dt, 1.5 * pd); }

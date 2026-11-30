@@ -59,6 +59,7 @@
     uniform vec4 shore;  // 해안 x, 거품 띠 폭, 벽 x, 벽 반폭 z
     uniform vec4 spots[3]; // x, z, 반지름, 세기 — 수차 출구 등 소용돌이 거품
     uniform vec2 drift;  // 거품·잔물결이 흘러가는 속도 (물살)
+    uniform vec2 shoreAxis; // 해안까지 재는 방향 (기본 +x)
     varying vec3 vPos; varying vec3 vN; varying float vH;
     ${NOISE_GLSL}
     void main() {
@@ -91,7 +92,7 @@
       float foam = smoothstep(0.74, 0.97, hn + 0.3 * (fn - 0.5)) * crestFoam;
       if (shore.y > 0.0) {
         float sx = abs(vPos.z) < shore.w ? shore.z : shore.x;
-        float dist = sx - vPos.x;
+        float dist = sx - dot(vPos.xz, shoreAxis);
         foam += smoothstep(shore.y, 0.0, dist) * smoothstep(0.3, 0.75, fn + 0.25 * fine) * (0.6 + 0.6 * hn);
       }
       for (int i = 0; i < 3; i++) {
@@ -141,6 +142,43 @@
       gl_FragColor = vec4(col, max(a, edge * 0.9));
     }`;
 
+  const PIPE_VS = `
+    precision highp float;
+    attribute vec3 position; attribute vec3 normal; attribute vec2 uv;
+    uniform mat4 world; uniform mat4 viewProjection;
+    varying vec3 vPos; varying vec3 vN; varying vec2 vUV;
+    void main() { vec4 wp = world * vec4(position, 1.0); vPos = wp.xyz; vN = normalize(mat3(world) * normal); vUV = uv; gl_Position = viewProjection * wp; }`;
+  const PIPE_FS = `
+    precision highp float;
+    uniform vec3 camPos; uniform vec3 color; uniform vec3 glass;
+    uniform float phase; uniform float len; uniform float steam; uniform float amount; uniform float bubbles;
+    varying vec3 vPos; varying vec3 vN; varying vec2 vUV;
+    ${NOISE_GLSL}
+    void main() {
+      vec3 V = normalize(camPos - vPos);
+      float ndv = abs(dot(normalize(vN), V));
+      float rim = pow(1.0 - ndv, 2.2);
+      float sAlong = vUV.y * len, u = vUV.x;
+      vec3 col; float a;
+      if (steam > 0.5) {
+        // 소용돌이치며 밀려가는 증기 덩어리
+        float w1 = fbm(vec2(u * 5.0 + sAlong * 0.12, sAlong * 0.55 - phase));
+        float w2 = fbm(vec2(u * 9.0 - sAlong * 0.25, sAlong * 1.3 - phase * 1.7));
+        float dens = smoothstep(0.32, 0.82, w1 * 0.75 + w2 * 0.45) * amount;
+        col = mix(glass, color, dens) * (0.85 + 0.25 * ndv);
+        a = 0.1 + 0.62 * dens;
+      } else {
+        // 흐르는 물: 줄무늬와 거품 방울
+        float st = fbm(vec2(u * 3.5 + sin(sAlong * 0.4) * 0.3, sAlong * 0.7 - phase));
+        float bub = smoothstep(0.9, 1.0, noise(vec2(u * 16.0, sAlong * 3.0 - phase * 2.2))) * bubbles * amount;
+        col = color * (0.62 + 0.38 * ndv) + vec3(0.22, 0.26, 0.3) * smoothstep(0.55, 0.85, st) * amount + bub;
+        a = mix(0.18, 0.62, amount) + bub * 0.4;
+      }
+      col += vec3(0.75, 0.88, 1.0) * rim * 0.45;
+      gl_FragColor = vec4(col, clamp(a + rim * 0.3, 0.0, 1.0));
+    }`;
+  B.Effect.ShadersStore["ppPipeVertexShader"] = PIPE_VS;
+  B.Effect.ShadersStore["ppPipeFragmentShader"] = PIPE_FS;
   B.Effect.ShadersStore["ppSurfVertexShader"] = SURF_VS;
   B.Effect.ShadersStore["ppSurfFragmentShader"] = SURF_FS;
   B.Effect.ShadersStore["ppSkirtVertexShader"] = SKIRT_VS;
@@ -158,7 +196,7 @@
     mesh.metadata = { noShadow: true, noOcclude: true };
     const mat = new B.ShaderMaterial("waterMat", scene, { vertex: "ppSurf", fragment: "ppSurf" }, {
       attributes: ["position"],
-      uniforms: ["world", "viewProjection", "level", "bounds", "wA", "wB", "time", "camPos", "sunDir", "deep", "shallow", "skyTop", "skyHor", "alpha", "ampSum", "detail", "crestFoam", "hole", "shore", "spots", "drift"],
+      uniforms: ["world", "viewProjection", "level", "bounds", "wA", "wB", "time", "camPos", "sunDir", "deep", "shallow", "skyTop", "skyHor", "alpha", "ampSum", "detail", "crestFoam", "hole", "shore", "spots", "drift", "shoreAxis"],
       needAlphaBlending: true,
     });
     mat.backFaceCulling = false;
@@ -212,6 +250,7 @@
     mat.setVector4("hole", o.hole ? new B.Vector4(...o.hole) : new B.Vector4(0, 0, 0, 0));
     mat.setVector4("shore", o.shore ? new B.Vector4(...o.shore) : new B.Vector4(0, 0, 0, 0));
     mat.setVector2("drift", new B.Vector2(...(o.drift || [0, 0])));
+    mat.setVector2("shoreAxis", new B.Vector2(...(o.shoreAxis || [1, 0])));
     api.setDrift = (x, z) => mat.setVector2("drift", new B.Vector2(x, z));
     api.setWaves(o.waves || []);
     api.update(0);
@@ -249,5 +288,63 @@
     water.skirts.push(sk);
     water.update(0);
     return sk;
+  };
+
+  /* 관 속을 흐르는 유체 (증기 · 물) — 투명한 관 표면에 흐르는 무늬를 그린다
+   *  o: {radius, steam:true|false, color, glass, round, bubbles}. update(dt, rate) 로 흐름 세기(0~1)와 빠르기 */
+  PP.makeFluidPipe = function (ctx, name, pts, o) {
+    const path = PP.roundPath(pts, o.round ?? 1.2);
+    const mesh = B.MeshBuilder.CreateTube(name, { path, radius: o.radius, tessellation: 24, cap: B.Mesh.NO_CAP, sideOrientation: B.Mesh.DOUBLESIDE }, ctx.scene);
+    let len = 0; for (let i = 1; i < path.length; i++) len += B.Vector3.Distance(path[i - 1], path[i]);
+    const mat = new B.ShaderMaterial(name + "Mat", ctx.scene, { vertex: "ppPipe", fragment: "ppPipe" }, {
+      attributes: ["position", "normal", "uv"],
+      uniforms: ["world", "viewProjection", "camPos", "color", "glass", "phase", "len", "steam", "amount", "bubbles"],
+      needAlphaBlending: true,
+    });
+    mat.backFaceCulling = false;
+    mat.setFloat("len", len);
+    mat.setFloat("steam", o.steam ? 1 : 0);
+    mat.setColor3("color", c3(o.color || (o.steam ? "#ffffff" : "#2f8fe0")));
+    mat.setColor3("glass", c3(o.glass || "#9fb7c8"));
+    mat.setFloat("bubbles", o.bubbles ?? 0.6);
+    mesh.material = mat;
+    mesh.metadata = { noShadow: true, noOcclude: true };
+    // 관 테두리 (플랜지)
+    const ring = (p, q) => {
+      const r = B.MeshBuilder.CreateTorus(name + "Fl", { diameter: o.radius * 2.15, thickness: o.radius * 0.22, tessellation: 24 }, ctx.scene);
+      r.position.copyFrom(p);
+      const d = q.subtract(p).normalize(), ax = B.Vector3.Cross(B.Axis.Y, d);
+      r.rotationQuaternion = ax.length() > 1e-5 ? B.Quaternion.RotationAxis(ax.normalize(), Math.acos(PP.clamp(d.y, -1, 1))) : B.Quaternion.Identity();
+      r.material = ctx.M.steel;
+    };
+    ring(path[0], path[1]); ring(path[path.length - 1], path[path.length - 2]);
+    const api = { mesh, mat, path, len, phase: 0, update(dt, rate, amount = 1) {
+      this.phase += dt * rate * (o.speed || 1.6);
+      mat.setFloat("phase", this.phase);
+      mat.setFloat("amount", PP.clamp(amount, 0, 1));
+      mat.setVector3("camPos", ctx.scene.activeCamera.globalPosition);
+    } };
+    api.update(0, 0, 1);
+    return api;
+  };
+
+  /* 부드러운 구름 덩어리 그림 (증기·수증기·연기 입자용) */
+  PP.cloudTexture = function (scene) {
+    const N = 128, t = new B.DynamicTexture("cloud", N, scene, true);
+    const g = t.getContext(), img = g.createImageData(N, N);
+    const rnd = []; for (let i = 0; i < 64 * 64; i++) rnd.push(Math.random());
+    const vn = (x, y) => { const xi = Math.floor(x) & 63, yi = Math.floor(y) & 63, xf = x - Math.floor(x), yf = y - Math.floor(y);
+      const a = rnd[yi * 64 + xi], b = rnd[yi * 64 + ((xi + 1) & 63)], c = rnd[((yi + 1) & 63) * 64 + xi], d = rnd[((yi + 1) & 63) * 64 + ((xi + 1) & 63)];
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const dx = (x - N / 2) / (N / 2), dy = (y - N / 2) / (N / 2), r = Math.sqrt(dx * dx + dy * dy);
+      let f = 0, amp = 0.5, fr = 4 / N * 8;
+      for (let o = 0; o < 4; o++) { f += amp * vn(x * fr, y * fr); amp *= 0.5; fr *= 2; }
+      const fall = Math.max(0, 1 - r); const al = Math.pow(fall, 1.4) * (0.45 + 0.9 * f);
+      const i = (y * N + x) * 4, sh = 215 + 40 * f - 25 * Math.max(0, dy);
+      img.data[i] = img.data[i + 1] = Math.min(255, sh); img.data[i + 2] = Math.min(255, sh + 8); img.data[i + 3] = Math.min(255, al * 255);
+    }
+    g.putImageData(img, 0, 0); t.hasAlpha = true; t.update();
+    return t;
   };
 })();

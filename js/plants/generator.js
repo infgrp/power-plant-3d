@@ -38,12 +38,45 @@
       const base = B.MeshBuilder.CreateBox("base", { width: 14, height: 0.5, depth: 8 }, scene);
       base.position.y = 0.25; base.material = M.mat("baseMat", { color: "#33475a", spec: 0.2 });
       base.metadata = { noShadow: true }; base.receiveShadows = true;
-      for (const sx of [-1, 1]) {
-        const fh = Y - R * 0.8 - 0.5;
-        const foot = B.MeshBuilder.CreateBox("foot", { width: 0.8, height: fh, depth: 3.6 }, scene);
-        foot.position.set(sx * 1.8, fh / 2 + 0.5, 0); foot.material = M.darkSteel;
+      // 받침 틀: 두 줄 레일 + 발 + 볼트
+      for (const sz of [-1, 1]) {
+        const rail = B.MeshBuilder.CreateBox("rail", { width: 11.4, height: 0.35, depth: 0.7 }, scene);
+        rail.position.set(0, 0.68, sz * 2.3); rail.material = M.darkSteel;
       }
-      const gen = PP.makeGenerator(ctx, { length: L, radius: R, poles: p, position: V3(0, Y, 0), turns: 4, shaftLen: 9.4, shaftShift: 0.9 });
+      for (const sx of [-1, 1]) {
+        const fh = Y - R * 0.8 - 0.85;
+        const foot = B.MeshBuilder.CreateBox("foot", { width: 0.9, height: fh, depth: 5.2 }, scene);
+        foot.position.set(sx * 1.6, fh / 2 + 0.85, 0); foot.material = M.mat("footMat", { color: "#3f7f74", spec: 0.25 });
+        for (const sz of [-1, 1]) {
+          const bolt = B.MeshBuilder.CreateCylinder("bolt", { height: 0.25, diameter: 0.28, tessellation: 6 }, scene);
+          bolt.position.set(sx * 1.6, 0.98, sz * 2.3); bolt.material = M.steel;
+        }
+      }
+      const BX = L / 2 + 0.42 * R; // 베어링 위치
+      const gen = PP.makeGenerator(ctx, { length: L, radius: R, poles: p, position: V3(0, Y, 0), turns: 6, shaftLen: 12.2, shaftShift: 0, detail: true, ringX: -BX - 0.5 });
+      // 베어링 받침 (양쪽)
+      for (const sx of [-1, 1]) {
+        const ph = Y - 0.85 - 0.35;
+        const ped = B.MeshBuilder.CreateBox("pedestal", { width: 0.8, height: ph, depth: 1.5 }, scene);
+        ped.position.set(sx * BX, 0.85 + ph / 2, 0); ped.material = M.mat("footMat", {});
+        const hous = B.MeshBuilder.CreateCylinder("bearing", { height: 0.75, diameter: 1.35, tessellation: 28 }, scene);
+        hous.rotation.z = Math.PI / 2; hous.position.set(sx * BX, Y, 0); hous.material = M.mat("bearMat", { color: "#3d6e9a", spec: 0.4 });
+        const cap = B.MeshBuilder.CreateTorus("bearCap", { diameter: 1.2, thickness: 0.16, tessellation: 28 }, scene);
+        cap.rotation.z = Math.PI / 2; cap.position.set(sx * (BX + 0.4), Y, 0); cap.material = M.steel;
+        PP.info(hous, "베어링", "회전축을 받치면서 매끄럽게 돌게 하는 부품. 안에 기름막이 있어 마찰을 줄인다. 큰 발전기의 회전자는 수백 톤이라 아주 튼튼한 베어링이 필요하다.");
+      }
+      // 여자기 (직류 전원) — 브러시로 계자 코일에 직류를 보낸다
+      const exc = B.MeshBuilder.CreateBox("exciter", { width: 1.3, height: 1.0, depth: 1.2 }, scene);
+      exc.position.set(-BX - 0.9, 1.35, 2.6); exc.material = M.mat("excMat", { color: "#2c3b48", spec: 0.3 });
+      PP.info(exc, "여자기 (직류 전원)", "회전자의 계자 코일에 넣을 직류(여자 전류)를 만든다. 이 전류를 키우면 회전자 자석이 세져(B 가 커져) 같은 회전에서도 기전력이 커진다.");
+      for (const [i, rx] of gen.ringX.entries()) {
+        const lp = [V3(rx - 0.25 * R, Y + 0.62 * R, 0), V3(rx - 0.25 * R - 0.2, Y + 0.62 * R, 1.4 + i * 0.25), V3(-BX - 0.9 - 0.3 + i * 0.6, 1.9, 2.4)];
+        PP.makePipe(ctx, "excLead", lp, 0.035, i ? M.mat("leadRed", { color: "#c0392b" }) : M.mat("leadBlk", { color: "#222222" }), 0.2);
+      }
+      ctx.label("여자기 (직류)", V3(-BX - 0.9, 2.0, 2.0));
+      ctx.label("베어링", V3(BX, Y + 0.8, -0.6));
+      ctx.label("냉각 팬", V3(0.45 * L, Y + 0.55 * R, -0.6));
+      ctx.label("적층 철심", V3(-0.3 * L, Y + 0.97 * R, -0.5));
       // 손잡이(크랭크)
       const crank = new B.TransformNode("crank", scene);
       crank.parent = gen.rotor; crank.position.x = 5.4;
@@ -73,14 +106,14 @@
       tbox.position.set(-1.6, top + 0.15, 0); tbox.material = M.mat("tboxMat", { color: "#2c3b48", spec: 0.3 });
       PP.info(tbox, "단자함", "코일 A 의 두 끝을 밖으로 꺼낸 곳. 여기서 전구와 전압계로 이어진다.");
       const lampPos = V3(-1.6, top + 3.6, -2.2);
-      const meterPos = V3(2.6, top + 2.6, -2.4);
+      const meterPos = V3(2.9, top + 2.9, -2.4);
       const wireMat = M.mat("wire", { color: "#d06a2c", metal: true });
       const w1 = [V3(-1.9, top + 0.4, 0), V3(-1.9, top + 1.6, 0), V3(-1.9, top + 1.6, -2.2), V3(-1.75, lampPos.y - 0.9, -2.2)];
       const w2 = [V3(-1.45, lampPos.y - 0.9, -2.2), V3(-1.3, top + 1.2, -2.2), V3(-1.3, top + 1.2, 0), V3(-1.3, top + 0.4, 0)];
       PP.makePipe(ctx, "w1", w1, 0.06, wireMat, 0.4);
       PP.makePipe(ctx, "w2", w2, 0.06, wireMat, 0.4);
-      const wv1 = [V3(-1.9, top + 1.6, -1.1), V3(meterPos.x - 0.3, top + 1.6, -1.1), V3(meterPos.x - 0.3, meterPos.y - 0.9, meterPos.z + 0.2)];
-      const wv2 = [V3(-1.3, top + 1.2, -0.6), V3(meterPos.x + 0.3, top + 1.2, -0.6), V3(meterPos.x + 0.3, meterPos.y - 0.9, meterPos.z + 0.2)];
+      const wv1 = [V3(-1.9, top + 1.6, -1.1), V3(meterPos.x - 0.3, top + 1.6, -1.1), V3(meterPos.x - 0.3, meterPos.y - 1.3, meterPos.z + 0.2)];
+      const wv2 = [V3(-1.3, top + 1.2, -0.6), V3(meterPos.x + 0.3, top + 1.2, -0.6), V3(meterPos.x + 0.3, meterPos.y - 1.3, meterPos.z + 0.2)];
       PP.makePipe(ctx, "wv1", wv1, 0.04, M.mat("wireBlue", { color: "#3b6fd0", spec: 0.4 }), 0.3);
       PP.makePipe(ctx, "wv2", wv2, 0.04, M.mat("wireBlue", { color: "#3b6fd0" }), 0.3);
       const bulb = B.MeshBuilder.CreateSphere("bulb", { diameter: 1.5, segments: 24 }, scene);
@@ -93,35 +126,62 @@
       const lampLight = new B.PointLight("lampLight", lampPos, scene);
       lampLight.diffuse = B.Color3.FromHexString("#ffcc80"); lampLight.intensity = 0; lampLight.range = 14;
       PP.info(bulb, "전구", "코일 A 에 유도된 전류가 지나가며 빛을 낸다. 교류라 전류 방향이 1초에 여러 번 바뀌지만, 빛은 방향과 상관없이 전류의 세기(제곱)에 따라 밝아진다 — 그래서 한 주기에 두 번 밝아진다.");
-      // 전압계 (가운데 0, 바늘이 좌우로)
+      // 전압계 (가운데 0, 바늘이 좌우로) — 눈금: −40 ~ +40 V, 큰 눈금 10 V, 중간 5 V, 작은 1 V
       const meter = new B.TransformNode("meter", scene);
       meter.position = meterPos;
-      const face = B.MeshBuilder.CreateBox("face", { width: 2.4, height: 1.7, depth: 0.25 }, scene);
-      face.material = M.mat("meterBody", { color: "#20303e", spec: 0.3 }); face.parent = meter;
-      const dialTex = new B.DynamicTexture("dial", { width: 512, height: 360 }, scene, true);
+      const face = B.MeshBuilder.CreateBox("face", { width: 3.5, height: 2.6, depth: 0.3 }, scene);
+      face.material = M.mat("meterBody", { color: "#1b2a37", spec: 0.3 }); face.parent = meter;
+      const bezel = B.MeshBuilder.CreateBox("bezel", { width: 3.3, height: 2.4, depth: 0.04 }, scene);
+      bezel.position.z = -0.16; bezel.material = M.mat("bezelMat", { color: "#c9cdd2", metal: true }); bezel.parent = meter;
+      const TW = 1024, TH = 760, CX = 512, CY = 690, RR = 560, VMAX = 40, SW = 1.0;
+      const dialTex = new B.DynamicTexture("dial", { width: TW, height: TH }, scene, true);
       {
         const g = dialTex.getContext();
-        g.fillStyle = "#f6f1e4"; g.fillRect(0, 0, 512, 360);
-        g.strokeStyle = "#222"; g.lineWidth = 4; g.fillStyle = "#222"; g.font = "bold 34px sans-serif"; g.textAlign = "center";
-        g.beginPath(); g.arc(256, 330, 250, Math.PI + 0.55, -0.55); g.stroke();
-        for (let i = -5; i <= 5; i++) {
-          const a = -Math.PI / 2 + (i / 5) * 1.0;
-          const r0 = i % 5 === 0 ? 205 : 225;
-          g.beginPath(); g.moveTo(256 + r0 * Math.cos(a), 330 + r0 * Math.sin(a)); g.lineTo(256 + 250 * Math.cos(a), 330 + 250 * Math.sin(a)); g.stroke();
+        const grd = g.createLinearGradient(0, 0, 0, TH); grd.addColorStop(0, "#fffdf6"); grd.addColorStop(1, "#efe8d6");
+        g.fillStyle = grd; g.fillRect(0, 0, TW, TH);
+        const ang = (v) => -Math.PI / 2 + (v / VMAX) * SW;
+        // 색 띠: 가운데(작은 전압)는 초록, 끝은 빨강
+        g.lineWidth = 22;
+        for (const [v0, v1, col] of [[-40, -30, "#e74c3c"], [-30, 30, "#2ecc71"], [30, 40, "#e74c3c"]]) {
+          g.strokeStyle = col; g.beginPath(); g.arc(CX, CY, RR - 11, ang(v0), ang(v1)); g.stroke();
         }
-        g.fillText("0", 256, 115); g.fillText("−", 70, 175); g.fillText("+", 442, 175);
-        g.font = "bold 44px sans-serif"; g.fillText("V", 256, 300);
-        g.fillStyle = "#c0392b"; g.font = "24px sans-serif"; g.fillText("교류 전압계", 256, 250);
+        g.strokeStyle = "#111"; g.lineWidth = 5; g.beginPath(); g.arc(CX, CY, RR, ang(-VMAX), ang(VMAX)); g.stroke();
+        for (let v = -VMAX; v <= VMAX; v++) {
+          const a2 = ang(v), big = v % 10 === 0, mid = v % 5 === 0;
+          const len = big ? 70 : mid ? 46 : 26;
+          g.lineWidth = big ? 7 : mid ? 4.5 : 2.5;
+          g.beginPath(); g.moveTo(CX + (RR - len) * Math.cos(a2), CY + (RR - len) * Math.sin(a2)); g.lineTo(CX + RR * Math.cos(a2), CY + RR * Math.sin(a2)); g.stroke();
+          if (big) {
+            g.fillStyle = "#111"; g.font = "bold 58px Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+            const tr = RR - 118;
+            g.fillText(v > 0 ? "+" + v : v < 0 ? "−" + -v : "0", CX + tr * Math.cos(a2), CY + tr * Math.sin(a2));
+          }
+        }
+        g.textAlign = "center"; g.textBaseline = "alphabetic";
+        g.fillStyle = "#111"; g.font = "bold 96px Arial, sans-serif"; g.fillText("V", CX, CY - 200);
+        g.fillStyle = "#b03a2e"; g.font = "bold 40px 'Malgun Gothic', sans-serif"; g.fillText("교류 전압계 · 코일 A", CX, CY - 120);
+        g.fillStyle = "#444"; g.font = "32px 'Malgun Gothic', sans-serif"; g.fillText("← 반대 방향      0      같은 방향 →", CX, CY - 62);
         dialTex.update();
       }
-      const dial = B.MeshBuilder.CreatePlane("dialPlane", { width: 2.1, height: 1.45 }, scene);
+      const DW = 3.1, DH = (DW * TH) / TW;
+      const dial = B.MeshBuilder.CreatePlane("dialPlane", { width: DW, height: DH }, scene);
       const dm = new B.StandardMaterial("dialMat", scene);
-      dm.diffuseTexture = dialTex; dm.emissiveColor = new B.Color3(0.45, 0.45, 0.45); dm.specularColor = B.Color3.Black();
-      dial.material = dm; dial.parent = meter; dial.position.z = -0.14;
+      dm.emissiveTexture = dialTex; dm.disableLighting = true; dm.diffuseColor = B.Color3.Black(); dm.emissiveColor = B.Color3.Black(); dm.specularColor = B.Color3.Black();
+      dial.material = dm; dial.parent = meter; dial.position.z = -0.22;
+      if (ctx.glow) ctx.glow.addExcludedMesh(dial);
+      const px = DW / TW;
+      const pivotY = DH / 2 - CY * px;
       const needlePivot = new B.TransformNode("needle", scene);
-      needlePivot.parent = meter; needlePivot.position.set(0, -0.62, -0.17);
-      const needle = B.MeshBuilder.CreateBox("needleBar", { width: 0.04, height: 1.15, depth: 0.02 }, scene);
-      needle.position.y = 0.58; needle.material = M.mat("needleMat", { color: "#c0392b", emissive: "#5a0d08" }); needle.parent = needlePivot;
+      needlePivot.parent = meter; needlePivot.position.set(0, pivotY, -0.27);
+      const nlen = (RR - 20) * px;
+      const needle = B.MeshBuilder.CreateBox("needleBar", { width: 0.045, height: nlen, depth: 0.02 }, scene);
+      needle.position.y = nlen / 2; needle.material = M.mat("needleMat", { color: "#d0281b", emissive: "#6a0d08" }); needle.parent = needlePivot;
+      const tipN = B.MeshBuilder.CreateCylinder("needleTip", { height: 0.18, diameterTop: 0, diameterBottom: 0.08, tessellation: 8 }, scene);
+      tipN.position.y = nlen + 0.06; tipN.material = needle.material; tipN.parent = needlePivot;
+      const hub = B.MeshBuilder.CreateCylinder("needleHub", { height: 0.06, diameter: 0.26, tessellation: 24 }, scene);
+      hub.rotation.x = Math.PI / 2; hub.material = M.mat("hubMat", { color: "#111111", spec: 0.6 }); hub.parent = needlePivot;
+      for (const m of [needle, tipN, hub]) { if (ctx.glow) ctx.glow.addExcludedMesh(m); }
+      const meterTag = ctx.label("ε = 0.0 V", meterPos.add(V3(0, -1.55, -0.3)), { cls: "val big" });
       PP.info(face, "전압계 (가운데가 0)", "코일 A 양 끝의 유도 기전력을 보여 준다. 바늘이 오른쪽(+)과 왼쪽(−)으로 번갈아 움직이는 것이 교류이다. 자석의 극이 코일 바로 앞을 지날 때가 아니라 두 코일 사이를 지날 때 바늘이 가장 크게 흔들리는 것을 확인해 보자.");
 
       // 전류 알갱이 (코일 A 회로)
@@ -134,10 +194,10 @@
       const nTag = ctx.label("N극", V3(0, 0.56 * R + 0.1, -0.2), { node: gen.rotor, cls: "hot" });
       const sTag = ctx.label("S극", V3(0, -(0.56 * R + 0.1), 0.2), { node: gen.rotor, cls: "cool" });
       ctx.label("전구", lampPos.add(V3(0, 1.0, 0)));
-      ctx.label("전압계", meterPos.add(V3(0, 1.1, 0)));
+      ctx.label("전압계", meterPos.add(V3(0, 1.45, 0)));
       ctx.label("손잡이 = 터빈", V3(5.4, Y + 2.6, 0));
       ctx.label("고정자 코일", V3(1.8, Y - 2.3, -2.2));
-      ctx.label("슬립 링", V3(-L / 2 - 0.35, Y - 0.8, -0.3));
+      ctx.label("슬립 링·브러시", V3(-BX - 0.75, Y - 0.75, -0.3));
       void nTag; void sTag;
 
       const A = 0.04; // 코일 한 바퀴 넓이 (m²)
@@ -150,7 +210,9 @@
           all: { label: "전체", target: [0, Y + 0.8, -0.5], alpha: -Math.PI / 2 - 0.55, beta: 1.08, radius: 21 },
           coil: { label: "코일 A 가까이", target: [0, Y + 1.6, 0], alpha: -Math.PI / 2 - 0.25, beta: 0.72, radius: 9.5 },
           axis: { label: "축 방향(단면)", target: [0, Y, 0], alpha: Math.PI, beta: Math.PI / 2 - 0.05, radius: 15 },
-          meter: { label: "전구·전압계", target: [0.5, Y + R + 2.6, -2.2], alpha: -Math.PI / 2 - 0.1, beta: 1.25, radius: 11 },
+          meter: { label: "전구·전압계", target: [0.8, Y + R + 2.7, -2.3], alpha: -Math.PI / 2 - 0.08, beta: 1.42, radius: 10.5 },
+          dial: { label: "전압계 눈금", target: [2.9, Y + R + 2.9, -2.6], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.02, radius: 5.2 },
+          brush: { label: "슬립 링·브러시", target: [-BX - 0.6, Y + 0.6, 0], alpha: -Math.PI / 2 - 0.9, beta: 1.05, radius: 6.5 },
         },
         update(dt) {
           const rpm = ctx.val("rpm"), N = ctx.val("N"), Bf = ctx.val("Bf"), closed = ctx.val("closed");
@@ -171,7 +233,8 @@
           const tb = clamp(Math.abs(s.I) / 0.6, 0, 1);
           filMat.emissiveColor.set(1.0 * tb, 0.7 * tb, 0.28 * tb);
           lampLight.intensity = 1.6 * tb * tb;
-          needlePivot.rotation.z = -clamp(s.emf / 40, -1, 1) * 1.0;
+          needlePivot.rotation.z = -clamp(s.emf / 40, -1.05, 1.05) * 1.0;
+          meterTag.set(`ε = ${s.emf >= 0 ? "+" : "−"}${Math.abs(s.emf).toFixed(1)} V`);
           cur.update(dt, closed ? clamp(s.I * 14, -10, 10) : 0);
           cur.density = closed ? 1 : 0;
         },

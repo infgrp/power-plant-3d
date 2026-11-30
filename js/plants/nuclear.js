@@ -33,11 +33,14 @@
       // 땅과 바다
       const land = B.MeshBuilder.CreateGround("land", { width: 260, height: 130 }, scene);
       land.position.set(0, 0, -39); land.material = M.ground; land.receiveShadows = true; land.isPickable = false; land.metadata = { noShadow: true };
-      const sea = B.MeshBuilder.CreateGround("sea", { width: 260, height: 140 }, scene);
-      sea.position.set(0, -0.8, 96); sea.material = M.mat("seaMat", { color: "#1d6fa5", spec: 0.8, power: 90 }); sea.isPickable = false; sea.metadata = { noShadow: true };
+      const sea = PP.makeWater(ctx, { x0: -130, x1: 130, z0: 28.5, z1: 150, nx: 200, nz: 110, level: -0.5, deep: "#08385c", shallow: "#1c88a8", alpha: 0.94,
+        shore: [-28.5, 3.2, 0, 0], shoreAxis: [0, -1],
+        waves: [{ dir: [0.12, -1], A: 0.42, L: 20, T: 6 }, { dir: [0.45, -1], A: 0.16, L: 11, T: 4.2, phase: 1.4 }, { dir: [-0.4, -1], A: 0.1, L: 6.5, T: 3.1, phase: 3 },
+          { dir: [1, -0.3], A: 0.06, L: 3.6, T: 2.2, phase: 0.5 }, { dir: [-0.8, -0.6], A: 0.04, L: 2.2, T: 1.7, phase: 2.2 }] });
+      sea.mesh.isPickable = true;
       const beach = B.MeshBuilder.CreateBox("beach", { width: 260, height: 1.6, depth: 4 }, scene);
       beach.position.set(0, -0.6, 27); beach.material = M.sand; beach.isPickable = false;
-      PP.info(sea, "바다", "복수기를 식히는 바닷물을 끌어오고 데워진 물을 내보낸다.");
+      PP.info(sea.mesh, "바다", "복수기를 식히는 바닷물을 끌어오고 데워진 물을 내보낸다. 배수구 앞의 흰 소용돌이가 데워진 물이 쏟아져 나오는 곳이다.");
 
       const AX = 9.6;
       const set = PP.makeTurbineSet(ctx, { axis: AX, deckY: 6, x0: -7, x1: 6, r0: 1.2, r1: 3.2, stages: 8, genX: 12.2, genL: 6, genR: 3.0, poles: 4, condX0: -0.5, condX1: 8 });
@@ -136,8 +139,14 @@
         PP.info(u, "U자 관", "뜨거운 1차 냉각수가 지나는 관. 관 벽을 통해 열만 2차 계통 물로 전해진다.");
       }
       const sgWater = B.MeshBuilder.CreateCylinder("sgw", { height: 10.5, diameter: 3.5, tessellation: 32 }, scene);
-      sgWater.position.set(sgx, 7.6, sgz); sgWater.material = M.mat("sgWaterMat", { color: "#7cc4ff", alpha: 0.16 }); sgWater.isPickable = false; sgWater.metadata = { noShadow: true, noOcclude: true };
-      const boil = PP.particles(ctx, { emitter: V3(sgx, 4, sgz), min: V3(-1.3, 0, -1.3), max: V3(1.3, 8, 1.3), capacity: 400, rate: 80, minSize: 0.15, maxSize: 0.35, minLife: 0.6, maxLife: 1.4, c1: "#ffffffdd", c2: "#dff3ffcc", d1: V3(0, 1, 0), d2: V3(0, 2, 0), p0: 1.5, p1: 3 });
+      sgWater.position.set(sgx, 7.6, sgz); sgWater.material = M.mat("sgWaterMat", { color: "#4aa6e8", alpha: 0.2 }); sgWater.isPickable = false; sgWater.metadata = { noShadow: true, noOcclude: true };
+      // 2차 계통 물의 끓는 수면과 그 위의 증기
+      const sgSurf = PP.makeWater(ctx, { x0: sgx - 1.22, x1: sgx + 1.22, z0: sgz - 1.22, z1: sgz + 1.22, nx: 24, nz: 24, level: 12.85, deep: "#0b4a72", shallow: "#3aa4cc", alpha: 0.9, crestFoam: 1.3,
+        waves: [{ dir: [1, 0.2], A: 0.06, L: 0.8, T: 0.42 }, { dir: [-0.3, 1], A: 0.05, L: 0.55, T: 0.36, phase: 1 }, { dir: [0.7, -1], A: 0.04, L: 0.42, T: 0.32, phase: 3 }] });
+      const boil = PP.particles(ctx, { emitter: V3(sgx, 3, sgz), min: V3(-1.3, 0, -1.3), max: V3(1.3, 9.5, 1.3), capacity: 600, rate: 80, minSize: 0.07, maxSize: 0.18, minLife: 0.5, maxLife: 1.1, c1: "#ffffffee", c2: "#d6f0ffcc", dead: "#ffffff00", d1: V3(0, 1, 0), d2: V3(0, 2, 0), p0: 1.5, p1: 3 });
+      if (!ctx.cloud) ctx.cloud = PP.cloudTexture(scene);
+      const sgSteam = PP.particles(ctx, { emitter: V3(sgx, 13.1, sgz), min: V3(-1.2, 0, -1.2), max: V3(1.2, 0.3, 1.2), tex: ctx.cloud, spin: 0.7, capacity: 400, rate: 0,
+        minSize: 0.7, maxSize: 1.4, grow: 1.5, minLife: 0.8, maxLife: 1.4, c1: "#ffffffb0", c2: "#eef6ff90", dead: "#ffffff00", d1: V3(-0.2, 1, -0.2), d2: V3(0.2, 1.5, 0.2), p0: 2, p1: 3.5 });
       ctx.label("증기 발생기", V3(sgx, 21, 0), { cls: "big" });
       const pz = B.MeshBuilder.CreateCapsule("pressurizer", { radius: 1.0, height: 9, tessellation: 20 }, scene);
       pz.position.set(-25, 8.5, 6.5); pz.material = M.mat("pzMat", { color: "#c4ccd3", metal: true });
@@ -150,23 +159,20 @@
       // 1차 계통 관
       const hot = [V3(rx + 2.6, 10.2, -0.8), V3(-23.5, 10.2, -0.8), V3(-21.2, 2.2, -0.8), V3(sgx - 0.9, 2.2, -0.4), V3(sgx - 0.6, 2.4, 0)];
       const cold = [V3(sgx + 0.6, 2.4, 0), V3(sgx + 0.4, 1.6, 2.5), V3(-22.5, 1.6, 4.2), V3(-26, 2.8, 4.2), V3(rx + 2.5, 8.6, 1.0)];
-      const hp = PP.makePipe(ctx, "hotLeg", hot, 0.5, M.mat("hotGlass", { color: "#ff9a8a", alpha: 0.32 }), 1.2);
-      const cp = PP.makePipe(ctx, "coldLeg", cold, 0.5, M.mat("coldGlass", { color: "#ffc6a8", alpha: 0.3 }), 1.2);
+      const hotFlow = PP.makeFluidPipe(ctx, "hotLeg", hot, { radius: 0.5, color: "#d8452e", glass: "#c48a80", bubbles: 0, speed: 2.4 });
+      const coldFlow = PP.makeFluidPipe(ctx, "coldLeg", cold, { radius: 0.5, color: "#d27a45", glass: "#c49a80", bubbles: 0, speed: 2.4 });
       PP.makePipe(ctx, "surge", [V3(-24.2, 10.2, -0.8), V3(-24.2, 10.2, 2), V3(-25, 4.5, 6.5)], 0.22, M.steel, 0.8);
-      const hotFlow = new PP.Flow(ctx, { path: hp.path, count: 60, size: 0.22, color: "#ff4a3a", spread: 0.35, speed: 6 });
-      const coldFlow = new PP.Flow(ctx, { path: cp.path, count: 60, size: 0.22, color: "#ff9a5a", spread: 0.35, speed: 6 });
+
       ctx.label("1차 냉각수 320 °C (끓지 않음)", V3(-24, 11.6, -1), { cls: "hot" });
       // 원자로 안의 냉각수 흐름 (아래 → 위)
       const coreFlow = new PP.Flow(ctx, { path: [V3(rx, 1.8, 0), V3(rx, 12, 0)], count: 70, size: 0.14, color: "#ff8a5a", spread: 1.8, speed: 3 });
 
       /* 2차 계통: 증기 → 터빈, 급수 → 증기 발생기 */
       const steamPath = [V3(sgx, 19.4, 0), V3(sgx, 23, 0), V3(-10, 23, 0), V3(-6.4, 23, 0), V3(-6.4, AX + 1.7, 0)];
-      const sp = PP.makePipe(ctx, "steamPipe", steamPath, 0.6, M.mat("steamGlass", { color: "#ffd8c8", alpha: 0.3 }));
-      const steamFlow = new PP.Flow(ctx, { path: sp.path, count: 100, size: 0.22, color: "#ffffff", spread: 0.5, speed: 8 });
+      const steamFlow = PP.makeFluidPipe(ctx, "steamPipe", steamPath, { radius: 0.6, steam: true, glass: "#b9a49a", speed: 3.2 });
       ctx.label("증기 (2차 계통, 약 285 °C)", V3(-10, 24.2, 0));
       const fw = [V3(1, 0.8, 3.2), V3(1, 0.8, 7), V3(-12, 0.8, 7), V3(-15.4, 1.2, 3.5), V3(-15.4, 12.8, 1.2), V3(sgx + 1.8, 12.8, 0.6)];
-      const fp = PP.makePipe(ctx, "fwPipe", fw, 0.4, M.mat("waterGlass", { color: "#9fd4ff", alpha: 0.3 }));
-      const fwFlow = new PP.Flow(ctx, { path: fp.path, count: 70, size: 0.18, color: "#3e9bff", spread: 0.3, speed: 4 });
+      const fwFlow = PP.makeFluidPipe(ctx, "fwPipe", fw, { radius: 0.4, color: "#2a86d8", speed: 1.6 });
       const pump = B.MeshBuilder.CreateCylinder("fpump", { height: 1.2, diameter: 1.8, tessellation: 20 }, scene);
       pump.position.set(-6, 0.9, 7); pump.material = M.mat("rcpMat", {});
       PP.info(pump, "급수 펌프", "복수기에서 물로 돌아온 2차 계통 물을 증기 발생기로 다시 보낸다.");
@@ -175,10 +181,8 @@
       /* 바닷물 냉각 */
       const warm = [V3(8.2, 2.4, 2.5), V3(10, 2.4, 2.5), V3(10, 2.4, 24), V3(10, -0.4, 33)];
       const coolP = [V3(4, -0.4, 33), V3(4, 0.8, 24), V3(4, 0.8, 3.2)];
-      const wp = PP.makePipe(ctx, "warmPipe", warm, 0.5, M.mat("warmGlass", { color: "#ffc59e", alpha: 0.3 }));
-      const cpp = PP.makePipe(ctx, "coolPipe", coolP, 0.5, M.mat("coolGlass", { color: "#a8dcff", alpha: 0.3 }));
-      const warmFlow = new PP.Flow(ctx, { path: wp.path, count: 60, size: 0.2, color: "#ff9a5a", spread: 0.35, speed: 5 });
-      const coolFlow = new PP.Flow(ctx, { path: cpp.path, count: 50, size: 0.2, color: "#4ab4ff", spread: 0.35, speed: 5 });
+      const warmFlow = PP.makeFluidPipe(ctx, "warmPipe", warm, { radius: 0.5, color: "#c9784a", speed: 1.6 });
+      const coolFlow = PP.makeFluidPipe(ctx, "coolPipe", coolP, { radius: 0.5, color: "#2a90d8", speed: 1.6 });
       ctx.label("바닷물 배수 (약 7 °C 따뜻해짐)", V3(10, 3.6, 20), { cls: "hot" });
       ctx.label("바닷물 취수", V3(4, 2, 22), { cls: "cool" });
 
@@ -194,7 +198,7 @@
           all: { label: "전체", target: [-8, 10, 4], alpha: -Math.PI / 2 - 0.45, beta: 1.1, radius: 96 },
           reactor: { label: "원자로 속", target: [rx, 8, 0], alpha: -Math.PI / 2 - 0.15, beta: 1.32, radius: 19 },
           loop: { label: "1차 계통", target: [-24, 9, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.25, radius: 36 },
-          sg: { label: "증기 발생기", target: [sgx, 9, 0], alpha: -Math.PI / 2 + 0.25, beta: 1.3, radius: 20 },
+          sg: { label: "증기 발생기", target: [sgx, 10.5, 0], alpha: -Math.PI / 2 - 0.12, beta: 1.22, radius: 17 },
           turbine: { label: "터빈 속", target: [-0.5, AX, 0], alpha: -Math.PI / 2 - 0.38, beta: 0.95, radius: 18 },
           gen: { label: "발전기 속", target: [12.2, AX, 0], alpha: -Math.PI / 2 + 0.35, beta: 0.95, radius: 13.5 },
         },
@@ -224,10 +228,14 @@
           fuelMat.emissiveColor.set(0.8 * heat, 0.33 * heat, 0.06 * heat);
           cherMat.alpha = 0.04 + 0.2 * s.P;
           uMat.emissiveColor.set(0.5 * heat, 0.12 * heat, 0.03 * heat);
-          boil.emitRate = 160 * flow;
-          for (const fl of [hotFlow, coldFlow, coreFlow]) { fl.density = 1; fl.update(dt, 1); }
-          hotFlow.setColor(heat > 0.15 ? "#ff4a3a" : "#ff9a7a");
-          for (const fl of [steamFlow, fwFlow, warmFlow, coolFlow]) { fl.density = clamp(flow * 1.3, 0, 1); fl.update(dt, 0.25 + flow); }
+          boil.emitRate = 320 * flow; sgSteam.emitRate = 70 * flow;
+          coreFlow.density = 1; coreFlow.update(dt, 1);
+          hotFlow.update(dt, 1, 1); coldFlow.update(dt, 1, 1);
+          hotFlow.mat.setColor3("color", B.Color3.FromHexString("#7a8fa0").scale(1 - clamp(heat, 0, 1)).add(B.Color3.FromHexString("#d8452e").scale(clamp(heat, 0, 1))));
+          for (const fl of [steamFlow, fwFlow, warmFlow, coolFlow]) fl.update(dt, 0.2 + flow, clamp(flow * 1.4, 0, 1));
+          sgSurf.update(dt);
+          sea.setSpot(0, 10, 33, 6, 0.25 + 0.75 * flow); sea.setSpot(1, 4, 33, 3.5, 0.3 * flow);
+          sea.update(dt);
           const pd = s.Pe / rated.P;
           for (const fl of grid.flows) { fl.density = pd; fl.update(dt, 1.5 * pd); }
           // 중성자: 노심 안을 튀어 다님, 출력만큼 보임
