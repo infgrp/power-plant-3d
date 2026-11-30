@@ -239,6 +239,8 @@
   PP.Flow = Flow;
 
   /* ───────── 이름표 (HTML) ───────── */
+  /* 이름표: 부품에서 비켜 위쪽에 띄우고 가는 지시선으로 가리킨다.
+   *  서로 겹치면 위로 밀어 올리고, 다른 물체 뒤에 숨은 부품의 이름표는 감춘다 */
   PP.Labels = class {
     constructor(scene, host) {
       this.scene = scene; this.host = host; this.items = []; this.visible = true;
@@ -249,8 +251,11 @@
       el.className = "tag" + (o.cls ? " " + o.cls : "");
       el.textContent = text;
       if (o.title) el.title = o.title;
-      this.host.appendChild(el);
-      const it = { el, pos, node: o.node || null, set: (t) => (el.textContent = t) };
+      const line = document.createElement("div"); line.className = "tag-line";
+      const dot = document.createElement("div"); dot.className = "tag-dot";
+      this.host.append(line, dot, el);
+      const it = { el, line, dot, pos, node: o.node || null, off: o.off ?? 34, w: 0, h: 0, occ: false,
+        set: (t) => { if (el.textContent !== t) { el.textContent = t; it.w = 0; } } };
       this.items.push(it);
       return it;
     }
@@ -262,24 +267,48 @@
       const vp = cam.viewport.toGlobal(w, h);
       const tm = this.scene.getTransformMatrix();
       const tmp = B.TmpVectors.Vector3[3];
-      // 가려진 이름표는 흐리게 (0.3초마다 광선 검사)
       const now = performance.now();
-      const doOcc = now - (this._occT || 0) > 300;
+      const doOcc = now - (this._occT || 0) > 250;
       if (doOcc) this._occT = now;
       const camPos = cam.globalPosition;
+      const vis = [];
       for (const it of this.items) {
         let wp = it.pos;
         if (it.node) wp = B.Vector3.TransformCoordinates(it.pos, it.node.getWorldMatrix());
         if (doOcc && this.visible) {
           const dir = wp.subtract(camPos), dist = dir.length();
-          const ray = new B.Ray(camPos, dir.scaleInPlace(1 / dist), dist - 0.8);
+          const ray = new B.Ray(camPos, dir.scaleInPlace(1 / dist), dist - 0.6);
           const hit = this.scene.pickWithRay(ray, (m) => m.isVisible && m.isEnabled() && m.isPickable && (!m.material || m.material.alpha >= 1) && !(m.metadata && m.metadata.noOcclude), true);
-          it.el.classList.toggle("occluded", !!(hit && hit.hit));
+          it.occ = !!(hit && hit.hit);
         }
         B.Vector3.ProjectToRef(wp, B.Matrix.IdentityReadOnly, tm, vp, tmp);
-        const ok = this.visible && tmp.z > 0 && tmp.z < 1 && !it.hidden;
-        it.el.style.display = ok ? "" : "none";
-        if (ok) it.el.style.transform = `translate(${(tmp.x * cw) / w}px, ${(tmp.y * ch) / h}px) translate(-50%, -100%)`;
+        const ok = this.visible && tmp.z > 0 && tmp.z < 1 && !it.hidden && !it.occ;
+        it.el.style.display = it.line.style.display = it.dot.style.display = ok ? "" : "none";
+        if (!ok) continue;
+        it.ax = (tmp.x * cw) / w; it.ay = (tmp.y * ch) / h; it.depth = tmp.z;
+        if (it.ax < 0 || it.ax > cw || it.ay < 0 || it.ay > ch) { it.el.style.display = it.line.style.display = it.dot.style.display = "none"; continue; }
+        if (!it.w) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; }
+        vis.push(it);
+      }
+      // 가까운 것부터 자리를 잡고, 겹치면 위로 올린다
+      vis.sort((a, b) => a.depth - b.depth);
+      const placed = [];
+      for (const it of vis) {
+        let x = Math.min(Math.max(4, it.ax - it.w / 2), cw - it.w - 4);
+        let y = it.ay - it.off - it.h;
+        for (let k = 0; k < 12; k++) {
+          const hit = placed.find((r) => x < r.x + r.w + 4 && x + it.w + 4 > r.x && y < r.y + r.h + 3 && y + it.h + 3 > r.y);
+          if (!hit) break;
+          y = hit.y - it.h - 4;
+        }
+        if (y < 2) { it.el.style.display = it.line.style.display = it.dot.style.display = "none"; continue; }
+        placed.push({ x, y, w: it.w, h: it.h });
+        it.el.style.transform = `translate(${x}px, ${y}px)`;
+        const bx = x + it.w / 2, by = y + it.h;
+        const dx = it.ax - bx, dy = it.ay - by, len = Math.hypot(dx, dy);
+        it.line.style.width = len + "px";
+        it.line.style.transform = `translate(${bx}px, ${by}px) rotate(${Math.atan2(dy, dx)}rad)`;
+        it.dot.style.transform = `translate(${it.ax - 3}px, ${it.ay - 3}px)`;
       }
     }
   };

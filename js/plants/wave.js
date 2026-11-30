@@ -27,26 +27,34 @@
     build(ctx) {
       const { scene, M } = ctx;
       ctx.hemi.intensity = 0.8;
-      /* 바다 */
-      const SX = 110, SZ = 72, NX = 120, NZ = 30;
-      const sea = B.MeshBuilder.CreateGround("sea", { width: SX, height: SZ, subdivisionsX: NX, subdivisionsY: NZ, updatable: true }, scene);
-      sea.position.x = -SX / 2;
-      const seaMat = M.mat("seaMat", { color: "#13598c", alpha: 0.9, spec: 1, power: 60 });
-      seaMat.backFaceCulling = false;
-      sea.material = seaMat; sea.isPickable = true; sea.metadata = { noShadow: true, noOcclude: true };
-      sea.receiveShadows = true;
-      PP.info(sea, "파도", "바람이 바다 위를 불며 물에 넘겨 준 에너지가 파도로 멀리 전해진다. 물 알갱이는 제자리에서 원을 그리며 오르내리고, 에너지만 앞으로 나아간다.");
-      const pos = sea.getVerticesData(B.VertexBuffer.PositionKind);
-      const nor = sea.getVerticesData(B.VertexBuffer.NormalKind);
-      const bed = B.MeshBuilder.CreateBox("bed", { width: SX + 70, height: 1, depth: SZ }, scene);
-      bed.position.set(-SX / 2 + 35, -9.5, 0); bed.material = M.sand; bed.isPickable = false;
+      /* 바다 — 게르스트너 파 셰이더, 앞면은 잘라 낸 단면으로 */
+      const Z0 = -16, Z1 = 36, BOT = -9;
+      const sea = PP.makeWater(ctx, { x0: -110, x1: 10, z0: Z0, z1: Z1, nx: 260, nz: 110, deep: "#08385c", shallow: "#1b8aa8", alpha: 0.93, hole: [0, 10, -6.0, 6.0], shore: [10, 3.4, 0, 6.0] });
+      PP.makeWaterSkirt(ctx, sea, { p0: [-110, Z0], p1: [10, Z0], bottom: BOT, n: 520 });
+      PP.makeWaterSkirt(ctx, sea, { p0: [-110, Z1], p1: [-110, Z0], bottom: BOT, n: 80 });
+      PP.info(sea.mesh, "파도", "바람이 바다 위를 불며 물에 넘겨 준 에너지가 파도로 멀리 전해진다. 물 알갱이는 제자리에서 원을 그리며 오르내리고, 에너지만 앞으로 나아간다. 그래서 파도는 마루가 뾰족하고 골이 넓고 둥글다. 앞면은 바다를 잘라 낸 단면이다.");
+      sea.mesh.isPickable = true;
+      const bed = B.MeshBuilder.CreateBox("bed", { width: 170, height: 1, depth: Z1 - Z0 }, scene);
+      bed.position.set(-25, BOT - 0.5, (Z0 + Z1) / 2); bed.material = M.sand; bed.isPickable = false;
+      const sandTex = new B.DynamicTexture("sandTex", 256, scene, true);
+      { const g = sandTex.getContext(); g.fillStyle = "#cdb98a"; g.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 2600; i++) { const v = 150 + Math.random() * 80; g.fillStyle = `rgba(${v},${v * 0.9},${v * 0.65},.5)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); } sandTex.update(); }
+      sandTex.uScale = 20; sandTex.vScale = 6;
+      const sandMat = M.mat("sandRipple", { color: "#ffffff", spec: 0.02 }); sandMat.diffuseTexture = sandTex; bed.material = sandMat;
 
       /* 해안 절벽 */
       const rock = M.mat("rock", { color: "#7d7466", spec: 0.05 });
-      const land = B.MeshBuilder.CreateBox("land", { width: 50, height: 13, depth: SZ }, scene);
-      land.position.set(10 + 25, -3.5, 0); land.material = rock;
-      const top = B.MeshBuilder.CreateBox("landTop", { width: 50, height: 0.4, depth: SZ }, scene);
-      top.position.set(35, 3.2, 0); top.material = M.ground; top.isPickable = false;
+      const land = B.MeshBuilder.CreateBox("land", { width: 50, height: 13, depth: Z1 - Z0 }, scene);
+      land.position.set(10 + 25, -3.5, (Z0 + Z1) / 2); land.material = rock;
+      const top = B.MeshBuilder.CreateBox("landTop", { width: 50, height: 0.4, depth: Z1 - Z0 }, scene);
+      top.position.set(35, 3.2, (Z0 + Z1) / 2); top.material = M.ground; top.isPickable = false;
+
+      /* 물보라 (절벽·공기실 앞벽에 부딪힐 때) */
+      const sprayOpt = (emitter, min, max) => ({ emitter, min, max, capacity: 700, rate: 0, minSize: 0.45, maxSize: 1.3, minLife: 0.5, maxLife: 1.1,
+        c1: "#ffffffaa", c2: "#e4f6ff88", dead: "#ffffff00", gravity: V3(0, -9.8, 0), d1: V3(-2.2, 4, -0.8), d2: V3(-0.4, 7, 0.8), p0: 0.8, p1: 1.6 });
+      const sprayC = PP.particles(ctx, sprayOpt(V3(-0.1, 0, 0), V3(0, 0, -5.8), V3(0, 0.2, 5.8)));
+      const sprayL = PP.particles(ctx, sprayOpt(V3(9.8, 0, 0), V3(0, 0, Z0 + 0.5), V3(0, 0.2, -6.3)));
+      const sprayR = PP.particles(ctx, sprayOpt(V3(9.8, 0, 0), V3(0, 0, 6.3), V3(0, 0.2, Z1 - 0.5)));
 
       /* 공기실 (챔버) */
       const cw = M.mat("chamberMat", { color: "#c9c5bb", double: true });
@@ -63,10 +71,10 @@
       near.position.set(5, -2, -5.7); near.material = cw; near.isVisible = false;
       ctx.shells.push({ shell: walls, cut: near, fullMat: cw });
       PP.info(walls, "공기실 (챔버)", "바다 쪽 아래가 뚫린 콘크리트 방. 파도가 밀려오면 안쪽 수면이 올라가 공기를 덕트로 밀어내고, 파도가 빠지면 수면이 내려가 공기를 빨아들인다. 가까운 옆벽을 잘라 내어 안을 보이게 했다.");
-      const inner = B.MeshBuilder.CreateBox("innerWater", { width: 9.1, height: 1, depth: 10.8 }, scene);
-      inner.material = M.mat("innerWater", { color: "#2a86c4", alpha: 0.82, spec: 1, power: 120 });
-      inner.metadata = { noShadow: true, noOcclude: true };
-      PP.info(inner, "물기둥 (내부 수면)", "파도를 따라 오르내리는 공기실 안의 물. 피스톤처럼 위쪽 공기를 밀었다 당겼다 한다.");
+      const inner = PP.makeWater(ctx, { x0: 0.6, x1: 9.4, z0: -5.4, z1: 5.4, nx: 50, nz: 60, deep: "#0a3d5f", shallow: "#1f8fae", alpha: 0.92, crestFoam: 0.35 });
+      PP.makeWaterSkirt(ctx, inner, { p0: [0.6, -5.4], p1: [9.4, -5.4], bottom: BOT, n: 70 });
+      PP.info(inner.mesh, "물기둥 (내부 수면)", "파도를 따라 오르내리는 공기실 안의 물. 피스톤처럼 위쪽 공기를 밀었다 당겼다 한다.");
+      inner.mesh.isPickable = true;
 
       /* 덕트, 웰스 터빈, 발전기 */
       const DX = 5;
@@ -121,29 +129,42 @@
         const H = ctx.val("H"), T = ctx.val("T");
         s.t += dt;
         const w = TAU / T, lam = ((g * T * T) / TAU) * 0.35, k = TAU / lam, A = H / 2;
-        // 바다 표면
-        for (let i = 0; i < pos.length; i += 3) {
-          const x = pos[i] + sea.position.x;
-          const att = x > -1 ? 0.9 : 1;
-          const ph = k * x - w * s.t;
-          pos[i + 1] = A * att * Math.sin(ph);
-          const sl = A * att * k * Math.cos(ph);
-          const inv = 1 / Math.sqrt(1 + sl * sl);
-          nor[i] = -sl * inv; nor[i + 1] = inv; nor[i + 2] = 0;
+        // 바다: 파고·주기가 바뀌면 파도 성분을 다시 만든다
+        if (H !== s.H || T !== s.T) {
+          s.H = H; s.T = T;
+          const Tof = (L) => Math.sqrt((L * TAU) / (0.35 * g));
+          sea.setWaves([
+            { dir: [1, 0], A: A * 0.84, L: lam, T },
+            { dir: [1, 0.33], A: A * 0.15, L: lam * 0.62, T: Tof(lam * 0.62), phase: 1.3 },
+            { dir: [1, -0.48], A: A * 0.1, L: lam * 0.41, T: Tof(lam * 0.41), phase: 4.1 },
+            { dir: [0.85, 0.5], A: 0.07 + A * 0.02, L: 4.8, T: Tof(4.8), phase: 2.2 },
+            { dir: [0.7, -0.7], A: 0.05 + A * 0.015, L: 3.1, T: Tof(3.1), phase: 0.6 },
+          ]);
+          inner.setWaves([
+            { dir: [1, 0], A: 0.06 + 0.04 * H, L: 8.8, T },
+            { dir: [0.25, 1], A: 0.05, L: 3.6, T: 1.6 },
+            { dir: [1, -0.5], A: 0.035, L: 2.3, T: 1.2, phase: 2 },
+          ]);
         }
-        sea.updateVerticesData(B.VertexBuffer.PositionKind, pos);
-        sea.updateVerticesData(B.VertexBuffer.NormalKind, nor);
-        // 물기둥
-        const ph0 = -w * s.t - 0.35;
-        s.lvl = 0.92 * A * Math.sin(ph0);
-        const dl = -0.92 * A * w * Math.cos(ph0);
-        const bottom = -9;
-        inner.scaling.y = s.lvl - bottom;
-        inner.position.set(5.05, (s.lvl + bottom) / 2, 0);
+        sea.update(dt);
+        // 물기둥: 입구(x = 0)의 바다 수위를 조금 늦게, 조금 작게 따라간다
+        const lagT = 0.45;
+        const yNow = sea.heightAt(-0.4, 0, sea.t - lagT), yPrev = sea.heightAt(-0.4, 0, sea.t - lagT - 0.05);
+        s.lvl = 0.92 * yNow;
+        const dl = (0.92 * (yNow - yPrev)) / 0.05;
+        inner.level = s.lvl;
+        inner.update(dt);
+        // 물보라: 벽 앞 수면이 빠르게 올라올 때
+        const hw = sea.heightAt(-0.3, 0), hwp = sea.heightAt(-0.3, 0, sea.t - 0.05), rise = (hw - hwp) / 0.05;
+        const hc = sea.heightAt(9.6, 18), hcp = sea.heightAt(9.6, 18, sea.t - 0.05), riseC = (hc - hcp) / 0.05;
+        sprayC.emitter.y = hw + 0.1; sprayC.emitRate = Math.max(0, rise - 0.3) * 160 * H;
+        sprayL.emitter.y = sprayR.emitter.y = hc + 0.1; sprayL.emitRate = sprayR.emitRate = Math.max(0, riseC - 0.4) * 110 * H;
+        sprayC.minEmitPower = sprayL.minEmitPower = sprayR.minEmitPower = 0.5 + 0.35 * H;
+        sprayC.maxEmitPower = sprayL.maxEmitPower = sprayR.maxEmitPower = 1 + 0.6 * H;
         // 공기와 터빈
         const Ac = 9.1 * 10.8, Ad = Math.PI * 1.6 * 1.6;
         s.v = (Ac * dl) / Ad;
-        const vAmp = (Ac * 0.92 * A * w) / Ad;
+        const vAmp = (Ac * 0.92 * A * 0.84 * w) / Ad;
         const c1 = 1.5, c2 = 0.25;
         s.omega += (c1 * s.v * s.v - c2 * s.omega) * dt;
         const omegaBar = (c1 / c2) * 0.5 * vAmp * vAmp;
@@ -171,7 +192,8 @@
           chamber: { label: "공기실 속", target: [4, 1.5, 0], alpha: -Math.PI / 2 - 0.25, beta: 1.42, radius: 27 },
           turbine: { label: "웰스 터빈", target: [DX, 9.4, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.0, radius: 10 },
           gen: { label: "발전기", target: [DX, 14.4, 0], alpha: -Math.PI / 2 - 0.2, beta: 1.05, radius: 9 },
-          side: { label: "옆에서 (파도 단면)", target: [-8, -1, 0], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.02, radius: 48 },
+          side: { label: "옆에서 (파도 단면)", target: [-14, -2, -16], alpha: -Math.PI / 2, beta: Math.PI / 2 - 0.04, radius: 44 },
+          surface: { label: "수면 가까이", target: [-12, 0.5, 4], alpha: -Math.PI / 2 - 0.9, beta: 1.36, radius: 26 },
         },
         update,
         readouts() {

@@ -33,7 +33,10 @@
     scene.ambientColor = new B.Color3(0.25, 0.28, 0.32);
     const cam = new B.ArcRotateCamera("cam", -Math.PI / 2 - 0.5, 1.1, 60, B.Vector3.Zero(), scene);
     cam.attachControl(canvas, true);
-    cam.wheelDeltaPercentage = 0.012;
+    cam.wheelDeltaPercentage = 0.02;
+    cam.zoomToMouseLocation = true;      // 휠: 마우스가 가리키는 곳으로 확대
+    cam.angularSensibilityX = 900; cam.angularSensibilityY = 900;
+    cam.useNaturalPinchZoom = true;
     cam.pinchDeltaPercentage = 0.004;
     cam.lowerRadiusLimit = 2; cam.upperRadiusLimit = 260;
     cam.lowerBetaLimit = 0.08; cam.upperBetaLimit = Math.PI / 2 + (o.below ? 0.6 : 0.02);
@@ -80,6 +83,14 @@
     hl.innerGlow = false; hl.outerGlow = true;
     ctx.hl = hl;
     scene.onPointerObservable.add((pi) => {
+      if (pi.type === B.PointerEventTypes.POINTERDOUBLETAP) {   // 두 번 누르면 그 자리를 회전 중심으로 하고 다가감
+        const pk = scene.pick(scene.pointerX, scene.pointerY, (m) => m.isPickable && m.isEnabled() && m.isVisible);
+        if (pk && pk.hit) {
+          const cam = scene.activeCamera;
+          state.camAnim = { from: { t: cam.target.clone(), a: cam.alpha, b: cam.beta, r: cam.radius }, to: { t: pk.pickedPoint.clone(), a: cam.alpha, b: cam.beta, r: Math.max(cam.lowerRadiusLimit, cam.radius * 0.55) }, k: 0 };
+        }
+        return;
+      }
       if (pi.type !== B.PointerEventTypes.POINTERTAP) return;
       const pick = scene.pick(scene.pointerX, scene.pointerY, (m) => m.isPickable && m.isEnabled() && m.isVisible && m.metadata && m.metadata.info);
       if (pick && pick.hit && pick.pickedMesh) showInfo(pick.pickedMesh);
@@ -206,6 +217,23 @@
     if (an.k >= 1) state.camAnim = null;
   }
   canvas.addEventListener("pointerdown", () => { state.camAnim = null; });
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  const zoomBy = (f) => {
+    const cam = state.scene.activeCamera;
+    state.camAnim = { from: { t: cam.target.clone(), a: cam.alpha, b: cam.beta, r: cam.radius }, to: { t: cam.target.clone(), a: cam.alpha, b: cam.beta, r: PP.clamp(cam.radius * f, cam.lowerRadiusLimit, cam.upperRadiusLimit) }, k: 0.35 };
+  };
+  $("zoom-in").addEventListener("click", () => zoomBy(0.7));
+  $("zoom-out").addEventListener("click", () => zoomBy(1.4));
+  $("spin").addEventListener("click", () => {
+    state.spin = !state.spin;
+    $("spin").setAttribute("aria-pressed", String(state.spin));
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.target.closest && e.target.closest("input, select, textarea")) return;
+    if (e.key === "+" || e.key === "=") zoomBy(0.8);
+    else if (e.key === "-") zoomBy(1.25);
+    else if (e.key.toLowerCase() === "l") $("show-labels").click();
+  });
   canvas.addEventListener("wheel", () => { state.camAnim = null; }, { passive: true });
 
   /* ───── 단면 · 자기력선 · 품질 ───── */
@@ -290,6 +318,7 @@
     const dtReal = Math.min(0.05, engine.getDeltaTime() / 1000);
     const dt = state.paused ? 0 : dtReal * state.speed;
     stepCam(dtReal);
+    if (state.spin && !state.camAnim) state.scene.activeCamera.alpha += dtReal * 0.18;
     state.api.update(dt, dtReal);
     state.scene.render();
     state.ctx.labels.update(engine);
