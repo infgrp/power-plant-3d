@@ -40,6 +40,7 @@
       { id: "mode", type: "select", label: "빛의 종류", value: "sun", options: [["sun", "햇빛 (여러 파장)"], ["mono", "단색광 (파장 고르기)"]] },
       { id: "lambda", label: "단색광의 파장", min: 350, max: 1300, step: 10, value: 550, unit: " nm", hint: "1110 nm 보다 긴 적외선은 광자 에너지가 실리콘의 띠 간격(1.12 eV)보다 작아 흡수되지 않는다" },
       { id: "closed", type: "check", label: "외부 회로 연결 (전구)", value: true },
+      { id: "shadeCell", type: "check", label: "출력 곡선 모형의 셀 한 장 가리기 (부분 그늘)", value: false },
       { id: "cloud", label: "구름의 양", min: 0, max: 100, step: 1, value: 25, unit: " %", hint: "구름 그림자가 발전소를 지나가면 출력이 갑자기 줄었다가 돌아온다. 태양광 출력이 날씨에 따라 들쭉날쭉한 까닭" },
     ],
     explain: `
@@ -58,6 +59,11 @@
       <li>위 전극에 전자가, 아래 전극에 양공이 모여 약 0.6 V 의 전압이 생긴다. 외부 회로를 이으면 전자가 위 전극 → 전구 → 아래 전극으로 흘러 양공과 다시 만난다. 전류의 방향은 전자의 반대이다.</li>
     </ol>
     <span class="eq">E = hc / λ ≈ 1240 / λ(nm)  eV<small>λ &gt; 1110 nm 이면 E &lt; 1.12 eV — 흡수되지 않고 통과한다. 파장이 짧아 E 가 띠 간격보다 크면 남는 에너지는 열로 사라진다</small></span>
+    <h3>출력 곡선과 MPPT ('출력 곡선·MPPT' 시점)</h3>
+    <p>모듈의 전류는 전압이 낮을 때 거의 일정하다가 개방 전압 가까이에서 뚝 떨어진다. 전력 = 전압 × 전류이므로 그 사이 어딘가에 <b>최대 전력점</b>이 있다. 햇빛이 약해지면 전류가 줄고, 모듈이 뜨거워지면 전압이 줄어 이 점이 움직인다. 인버터는 전압을 조금씩 바꿔 보며 전력이 커지는 쪽으로 따라간다(<b>MPPT</b>).</p>
+    <p>셀 한 장이 그늘지면 그 셀이 들어 있는 20 장 묶음 전체의 전류가 막힌다. 이때 <b>바이패스 다이오드</b>가 그 묶음을 건너뛰게 해 주고, P-V 곡선에는 봉우리가 둘 생긴다. '셀 한 장 가리기'를 켜 보자.</p>
+    <h3>인버터와 ESS ('인버터 속', 'ESS' 시점)</h3>
+    <p>인버터는 반도체 스위치 4 개(H 브리지)를 빠르게 켜고 꺼 직류를 +, − 로 번갈아 내보내고, 켜는 시간의 길이를 사인 모양으로 바꾼 펄스(PWM)를 코일과 축전기로 다듬어 60 Hz 교류를 만든다. <b>ESS</b>(에너지 저장 장치)는 낮에 남는 전기를 배터리에 화학 에너지로 모았다가 저녁에 내보낸다.</p>
     <p class="note">그래서 실리콘 태양 전지의 효율은 이론적으로도 약 33 % 를 넘기 어렵고, 실제 상용 모듈은 약 20 ~ 23 % 이다. 셀 하나의 전압이 작아 수십 개를 직렬로 이어 모듈을 만들고, 나오는 직류는 인버터로 교류로 바꾸어 보낸다. 표면의 파란 반사 방지막은 빛이 반사되어 빠져나가는 것을 줄인다.</p>`,
     build(ctx) {
       const { scene, M } = ctx;
@@ -417,6 +423,211 @@
       const bgEm = pool("bgE", "#2a6fb8", bgE.length, 0.2), bgHm = pool("bgH", "#b83a3a", bgH.length, 0.2);
 
       const photons = [], electrons = [], holes = [], flashes = [];
+      /* ── 4차 정밀화: I-V 곡선·MPPT·바이패스 다이오드 · 인버터 속 · ESS ── */
+      const MD4 = { maxDist: 46 };
+      const boardMat = (name, tex) => { const m = new B.StandardMaterial(name, scene); m.emissiveTexture = tex; m.disableLighting = true; m.diffuseColor = B.Color3.Black(); m.backFaceCulling = false; return m; };
+      const pedM4 = M.mat("standMat", { color: "#2e3a46", spec: 0.3 });
+
+      // (1) 모듈 출력 곡선과 최대 전력점 추적
+      const ivLab = (() => {
+        const cx = 37, cz = 1;
+        const ped = B.MeshBuilder.CreateBox("ivPed", { width: 17, height: 1, depth: 5 }, scene); ped.position.set(cx, 0.5, cz); ped.material = pedM4;
+        PP.info(ped, "출력 곡선 모형", "모듈 한 장과 그 모듈의 전류-전압(I-V) 곡선, 전력-전압(P-V) 곡선. 인버터는 이 곡선의 꼭대기(최대 전력점)를 쉬지 않고 찾아 그 전압에 맞춘다.");
+        const CS = 0.52, mx = cx - 4.6, my = 1.6 + 5 * (CS + 0.03) + 0.1, mz = cz;
+        const frame = B.MeshBuilder.CreateBox("ivFrame", { width: 6 * (CS + 0.03) + 0.2, height: 10 * (CS + 0.03) + 0.2, depth: 0.08 }, scene); frame.position.set(mx, my, mz + 0.06); frame.material = M.mat("frameMat", {});
+        for (const sx of [-1, 1]) { const leg = B.MeshBuilder.CreateBox("ivLeg", { width: 0.12, height: 0.7, depth: 0.12 }, scene); leg.position.set(mx + sx * 1.3, 1.35, mz + 0.06); leg.material = M.darkSteel; }
+        const cell = B.MeshBuilder.CreateBox("ivCell", { width: CS, height: CS, depth: 0.04 }, scene);
+        const cellM = M.mat("ivCellMat", { color: "#ffffff", spec: 0.6 }); cellM.emissiveColor = new B.Color3(0.08, 0.08, 0.1); cell.material = cellM;
+        const cBuf = new Float32Array(4 * 60), cellSub = [];
+        for (let i = 0; i < 6; i++) for (let j = 0; j < 10; j++) { cell.thinInstanceAdd(B.Matrix.Translation(mx + (i - 2.5) * (CS + 0.03), my + (j - 4.5) * (CS + 0.03), mz)); cellSub.push(Math.floor(i / 2)); }
+        cell.thinInstanceSetBuffer("color", cBuf, 4, false);
+        PP.info(cell, "셀 60 장 · 3 묶음", "셀 20 장씩 직렬로 이은 묶음(서브스트링) 3 개로 되어 있고, 묶음마다 바이패스 다이오드가 하나씩 붙어 있다.");
+        const sep = B.MeshBuilder.CreateBox("ivSep", { width: 0.03, height: 10 * (CS + 0.03), depth: 0.06 }, scene); sep.material = M.mat("ivSepMat", { color: "#ffd23f", unlit: true });
+        for (const k of [-1, 1]) sep.thinInstanceAdd(B.Matrix.Translation(mx + k * (CS + 0.03), my, mz - 0.03));
+        const leaf = B.MeshBuilder.CreateDisc("ivLeaf", { radius: 0.36, tessellation: 24 }, scene); leaf.scaling.y = 0.7; leaf.rotation.z = 0.6; leaf.position.set(mx - 2.5 * (CS + 0.03), my + 1.5 * (CS + 0.03), mz - 0.06); leaf.material = M.mat("leafMat", { color: "#3f7d2a", spec: 0.1, double: true });
+        PP.info(leaf, "나뭇잎 (부분 그늘)", "셀 한 장만 가려져도 그 셀이 직렬로 이어진 묶음 전체의 전류를 막는다. 그러면 바이패스 다이오드가 켜져 그 묶음을 건너뛴다.");
+        const jb = B.MeshBuilder.CreateBox("ivJBox", { width: 2.0, height: 0.5, depth: 0.35 }, scene); jb.position.set(mx, my + 5 * (CS + 0.03) + 0.45, mz); jb.material = M.mat("jbMat", { color: "#22262b", spec: 0.3 });
+        const dM = [0, 1, 2].map((k) => M.mat("ivDiode" + k, { color: "#40100c", emissive: "#000000", unique: true }));
+        const diodes = [0, 1, 2].map((k) => { const d = B.MeshBuilder.CreateCylinder("ivDiode", { height: 0.4, diameter: 0.16 }, scene); d.rotation.z = Math.PI / 2; d.position.set(mx + (k - 1) * (CS + 0.03) * 2, my + 5 * (CS + 0.03) + 0.45, mz - 0.22); d.material = dM[k]; return d; });
+        PP.info(diodes[0], "바이패스 다이오드", "그늘진 묶음을 건너 전류가 흐르게 하는 다이오드. 없으면 가려진 셀이 다른 셀의 전류를 억지로 받아 뜨겁게 달아오른다(핫스팟).");
+        const tDi = ctx.label("바이패스 다이오드 켜짐", V3(0, 0, 0), { cls: "hot", ...MD4 });
+        ctx.label("접속함 (다이오드 3 개)", V3(mx, my + 5 * (CS + 0.03) + 1.2, mz - 0.3), MD4);
+        // 그래프 판
+        const BW = 8.6, BH = 5.6, gT = new B.DynamicTexture("ivGraph", { width: 1040, height: 680 }, scene, true);
+        const gp = B.MeshBuilder.CreatePlane("ivBoard", { width: BW, height: BH }, scene); gp.position.set(cx + 3.6, 1.2 + BH / 2 + 0.2, cz + 0.2); gp.material = boardMat("ivBoardMat", gT); gp.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(gp);
+        PP.info(gp, "I-V 곡선 · P-V 곡선", "파랑: 전압에 따른 전류. 전압이 낮을 땐 전류가 거의 일정하다가 개방 전압 가까이에서 뚝 떨어진다. 주황: 전력 = 전압 × 전류 — 꼭대기가 최대 전력점. 노란 점은 인버터가 지금 맞춘 전압(MPPT). 햇빛이 약해지면 전류가, 모듈이 뜨거워지면 전압이 줄어든다.");
+        ctx.label("모듈 출력 곡선과 최대 전력점 추적 (MPPT)", V3(cx, 8.4, cz), { cls: "big", maxDist: 90 });
+        const st = { V: 30, dir: 1, Pp: 0, t: 0, draw: 0, scan: 0, scanBest: [0, 0], nextScan: 6, P: 0, Pmax: 0, Vmp: 0, Tc: 25, Voc: 0, Isc: 0, msg: "" };
+        let curve = [];
+        const build = (G, Tc, shaded) => {
+          const g = Math.max(0.002, G / 1000), Isc = 10 * g * (1 + 0.0005 * (Tc - 25)), a = 0.67 * (273 + Tc) / 298;
+          const VocS = (40 * (1 - 0.0029 * (Tc - 25))) / 3 + a * Math.log(g);
+          const subs = [Isc, Isc, shaded ? Isc * 0.25 : Isc];
+          const Vs = (I, Ix) => (I < Ix ? Math.max(-0.6, VocS + a * Math.log(Math.max(0.25, Ix / Isc)) + a * Math.log(Math.max(1e-6, 1 - I / Ix))) : -0.6);
+          const pts = [];
+          for (let k = 0; k <= 260; k++) { const I = Isc * (k / 260) * 0.9995; let V = 0; for (const Ix of subs) V += Vs(I, Ix); if (V >= 0) pts.push([V, I]); }
+          pts.sort((p, q) => p[0] - q[0]);
+          return { pts, Isc, Voc: pts.length ? pts[pts.length - 1][0] : 0 };
+        };
+        const IatV = (V) => { const p = curve; if (!p.length) return 0; if (V <= p[0][0]) return p[0][1]; for (let k = 1; k < p.length; k++) if (p[k][0] >= V) { const u = (V - p[k - 1][0]) / Math.max(1e-6, p[k][0] - p[k - 1][0]); return lerp(p[k - 1][1], p[k][1], u); } return 0; };
+        const draw = (shaded) => {
+          const g = gT.getContext(), W = 1040, H = 680, L = 92, R = 940, T = 70, Bm = 600, X = (v) => L + (v / 45) * (R - L), YI = (i) => Bm - (i / 11) * (Bm - T), YP = (p) => Bm - (p / 420) * (Bm - T);
+          g.fillStyle = "#0e1e2c"; g.fillRect(0, 0, W, H);
+          g.strokeStyle = "rgba(255,255,255,.12)"; g.lineWidth = 2; for (let v = 0; v <= 45; v += 5) { g.beginPath(); g.moveTo(X(v), T); g.lineTo(X(v), Bm); g.stroke(); }
+          g.strokeStyle = "#cfd8e0"; g.lineWidth = 3; g.beginPath(); g.moveTo(L, T); g.lineTo(L, Bm); g.lineTo(R, Bm); g.lineTo(R, T); g.stroke();
+          g.font = "24px sans-serif"; g.fillStyle = "#cfd8e0"; g.textAlign = "center"; for (let v = 0; v <= 45; v += 10) g.fillText(v + "", X(v), Bm + 30); g.fillText("전압 (V)", (L + R) / 2, Bm + 64);
+          g.textAlign = "right"; g.fillStyle = "#58b6ff"; for (let i = 0; i <= 10; i += 2) g.fillText(i + "", L - 10, YI(i) + 8); g.fillText("전류 (A)", L + 6, T - 30);
+          g.textAlign = "left"; g.fillStyle = "#ffb347"; for (let p = 0; p <= 400; p += 100) g.fillText(p + "", R + 10, YP(p) + 8); g.fillText("전력 (W)", R - 90, T - 30);
+          g.lineWidth = 6; g.strokeStyle = "#58b6ff"; g.beginPath(); curve.forEach(([v, i], k) => (k ? g.lineTo(X(v), YI(i)) : g.moveTo(X(v), YI(i)))); g.stroke();
+          g.strokeStyle = "#ffb347"; g.beginPath(); curve.forEach(([v, i], k) => (k ? g.lineTo(X(v), YP(v * i)) : g.moveTo(X(v), YP(v * i)))); g.stroke();
+          if (st.Pmax > 1) { g.fillStyle = "#5dff8a"; g.beginPath(); g.arc(X(st.Vmp), YP(st.Pmax), 12, 0, TAU); g.fill(); }
+          const Iop = IatV(st.V); g.fillStyle = "#ffe14a"; g.strokeStyle = "#000"; g.lineWidth = 3; g.beginPath(); g.arc(X(st.V), YP(st.V * Iop), 15, 0, TAU); g.fill(); g.stroke();
+          g.beginPath(); g.arc(X(st.V), YI(Iop), 10, 0, TAU); g.fill(); g.stroke();
+          g.font = "bold 27px sans-serif"; g.textAlign = "left"; g.fillStyle = "#ffffff";
+          g.fillText(`햇빛 ${(st.G || 0).toFixed(0)} W/m² · 모듈 온도 ${st.Tc.toFixed(0)} °C`, L + 14, T + 34);
+          g.fillStyle = "#5dff8a"; g.fillText(`최대 전력점 ${st.Pmax.toFixed(0)} W`, L + 14, T + 72);
+          g.fillStyle = "#ffe14a"; g.fillText(`인버터가 맞춘 점 ${st.P.toFixed(0)} W  (${st.V.toFixed(1)} V)`, L + 14, T + 110);
+          g.fillStyle = shaded ? "#ff8a6a" : "#9fb3c4"; g.font = "bold 24px sans-serif"; g.fillText(st.msg, L + 14, T + 148);
+          gT.update();
+        };
+        return {
+          C: V3(cx, 4.2, cz), st,
+          update(dt, G, shaded) {
+            st.G = G; st.Tc = 25 + 0.028 * G;
+            const cv = build(G, st.Tc, shaded); curve = cv.pts; st.Voc = cv.Voc; st.Isc = cv.Isc;
+            let best = [0, 0]; for (const [v, i] of curve) if (v * i > best[1]) best = [v, v * i]; st.Vmp = best[0]; st.Pmax = best[1];
+            st.t += dt; st.nextScan -= dt;
+            if (st.scan > 0) { // 전체 훑기
+              st.scan -= dt; st.V = lerp(st.Voc * 0.98, 2, 1 - st.scan / 1.4); const p = st.V * IatV(st.V); if (p > st.scanBest[1]) st.scanBest = [st.V, p];
+              if (st.scan <= 0) { st.V = st.scanBest[0]; st.Pp = st.scanBest[1]; st.msg = "전체를 훑어 가장 높은 봉우리로 옮김"; }
+            } else if (st.t > 0.12) { st.t = 0; const p = st.V * IatV(st.V); if (p < st.Pp) st.dir *= -1; st.Pp = p; st.V = clamp(st.V + st.dir * 0.7, 1, Math.max(2, st.Voc - 0.2));
+              if (st.nextScan <= 0 && shaded) { st.scan = 1.4; st.scanBest = [0, 0]; st.nextScan = 9; st.msg = "전체 훑기: 봉우리가 둘이라 큰 것을 찾는 중…"; }
+              else if (st.scan <= 0 && st.nextScan < 7) st.msg = shaded ? "부분 그늘 — P-V 곡선에 봉우리가 둘 생김" : "조금씩 전압을 바꿔 보며 전력이 커지는 쪽으로 (P&O)";
+            }
+            st.P = st.V * IatV(st.V);
+            const Iop = IatV(st.V), byp = shaded && Iop > cv.Isc * 0.25 + 0.05;
+            for (let k = 0; k < 60; k++) { const sub = cellSub[k], c = k * 4, dim = byp && sub === 0;
+              const b = 0.35 + 0.65 * clamp(G / 1000, 0, 1);
+              cBuf[c] = dim ? 0.28 : 0.13 * b; cBuf[c + 1] = dim ? 0.28 : 0.24 * b; cBuf[c + 2] = dim ? 0.3 : 0.62 * b; cBuf[c + 3] = 1; }
+            cell.thinInstanceBufferUpdated("color");
+            leaf.setEnabled(shaded);
+            dM[0].emissiveColor.set(byp ? 1 : 0, byp ? 0.25 : 0, byp ? 0.08 : 0); dM[1].emissiveColor.set(0, 0, 0); dM[2].emissiveColor.set(0, 0, 0);
+            tDi.pos.copyFrom(diodes[0].position.add(V3(-1.4, 0.7, -0.2))); tDi.hidden = !byp;
+            st.draw -= dt; if (st.draw <= 0 && B.Vector3.Distance(scene.activeCamera.position, gp.position) < 70) { st.draw = 0.1; draw(shaded); }
+          },
+        };
+      })();
+
+      // (2) 인버터 속: 직류 → H 브리지 스위칭(PWM) → 필터 → 60 Hz 교류
+      const invLab = (() => {
+        const cx = 30, cz = -20, y0 = 1.0;
+        const ped = B.MeshBuilder.CreateBox("ivtPed", { width: 15, height: 1, depth: 5 }, scene); ped.position.set(cx + 2.4, 0.5, cz); ped.material = pedM4;
+        const cabM = M.mat("invCab", { color: "#dfe3e6", spec: 0.3, double: true });
+        const cab = []; const bx = (w, h, d, x, y, z) => { const b = B.MeshBuilder.CreateBox("invCabP", { width: w, height: h, depth: d }, scene); b.position.set(x, y, z); cab.push(b); };
+        bx(7, 4.2, 0.12, cx, y0 + 2.1, cz + 1.4); bx(0.12, 4.2, 2.9, cx - 3.5, y0 + 2.1, cz); bx(0.12, 4.2, 2.9, cx + 3.5, y0 + 2.1, cz); bx(7.1, 0.12, 2.9, cx, y0 + 4.2, cz); bx(7.1, 0.12, 2.9, cx, y0 + 0.06, cz);
+        const cabm = B.Mesh.MergeMeshes(cab, true); cabm.material = cabM;
+        PP.info(cabm, "인버터 (앞 뚜껑을 뗀 모습)", "모듈이 만든 직류(약 600 ~ 1000 V)를 전력망과 같은 60 Hz 교류로 바꾸는 장치. 반도체 스위치를 1초에 수천 번 켜고 끄며 교류 모양을 만든다.");
+        const term = (x, y, col, nm) => { const t = B.MeshBuilder.CreateCylinder(nm, { height: 0.3, diameter: 0.28 }, scene); t.rotation.x = Math.PI / 2; t.position.set(x, y, cz - 0.2); t.material = M.mat(nm + "M", { color: col, spec: 0.4 }); return t; };
+        const tp = term(cx - 3.0, y0 + 3.0, "#d8453a", "dcPlus"), tn = term(cx - 3.0, y0 + 1.4, "#22262b", "dcMinus");
+        PP.info(tp, "직류 입력 (+ · −)", "접속반에서 온 모듈들의 직류 전선이 들어오는 단자.");
+        const capM = M.mat("capMat", { color: "#3a6fb0", spec: 0.5 });
+        const cap = B.MeshBuilder.CreateCylinder("dcCap", { height: 1.3, diameter: 0.5, tessellation: 20 }, scene); cap.material = capM;
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) cap.thinInstanceAdd(B.Matrix.Translation(cx - 2.1 + i * 0.6, y0 + 1.1 + j * 1.75, cz));
+        PP.info(cap, "직류 축전기", "직류 전압을 고르게 유지하는 큰 축전기. 스위치가 빠르게 켜지고 꺼져도 전압이 흔들리지 않게 잡아 준다.");
+        const hs = B.MeshBuilder.CreateBox("heatsink", { width: 2.6, height: 3.0, depth: 0.3 }, scene); hs.position.set(cx + 0.1, y0 + 2.1, cz + 1.0); hs.material = M.mat("hsMat", { color: "#9aa3ab", metal: true });
+        const fin = B.MeshBuilder.CreateBox("hsFin", { width: 0.05, height: 3.0, depth: 0.5 }, scene); fin.material = hs.material;
+        for (let k = 0; k < 14; k++) fin.thinInstanceAdd(B.Matrix.Translation(cx - 1.1 + k * 0.17, y0 + 2.1, cz + 1.3 - 0.3 + 0.55));
+        PP.info(hs, "방열판", "스위치가 켜고 꺼질 때 생기는 열을 공기로 빼낸다.");
+        const swM = [0, 1, 2, 3].map((k) => M.mat("igbt" + k, { color: "#2a2f36", spec: 0.4, unique: true }));
+        const swPos = [[-0.6, 0.75], [0.6, 0.75], [-0.6, -0.75], [0.6, -0.75]], sws = [];
+        swPos.forEach(([dx, dy], k) => { const b = B.MeshBuilder.CreateBox("igbt", { width: 0.9, height: 0.9, depth: 0.25 }, scene); b.position.set(cx + 0.1 + dx, y0 + 2.1 + dy, cz + 0.72); b.material = swM[k]; sws.push(b);
+          PP.info(b, "반도체 스위치 (IGBT) " + ["S1", "S3", "S2", "S4"][k], "H 브리지를 이루는 스위치 4 개 가운데 하나. S1·S4 가 켜지면 전류가 한쪽으로, S2·S3 가 켜지면 반대쪽으로 흐른다. 켜는 시간의 길이(PWM)를 사인 모양으로 바꾸어 교류를 만든다."); });
+        const indM = M.mat("indCopper", { color: "#b8733a", metal: true });
+        for (const dy of [0.9, -0.6]) { const t = B.MeshBuilder.CreateTorus("filterL", { diameter: 0.9, thickness: 0.32, tessellation: 32 }, scene); t.rotation.x = Math.PI / 2; t.position.set(cx + 2.35, y0 + 2.1 + dy, cz); t.material = indM;
+          PP.info(t, "필터 코일", "스위치가 만든 네모난 펄스를 매끈한 사인파로 다듬는 코일(과 축전기). 코일은 전류가 갑자기 바뀌는 것을 막는다(유도 기전력)."); }
+        const ac = [0, 1, 2].map((k) => term(cx + 3.05, y0 + 1.2 + k * 0.9, "#c9a227", "acOut"));
+        PP.info(ac[0], "교류 출력", "60 Hz 교류가 나가 변압기로 간다.");
+        const fan = B.MeshBuilder.CreateCylinder("invFan", { height: 0.12, diameter: 1.1, tessellation: 24 }, scene); fan.position.set(cx + 0.1, y0 + 4.3, cz + 0.4); fan.material = M.darkSteel;
+        const fanB = B.MeshBuilder.CreateBox("invFanB", { width: 0.95, height: 0.04, depth: 0.14 }, scene); fanB.position.set(cx + 0.1, y0 + 4.4, cz + 0.4); fanB.material = M.steel;
+        const dcFlow = new PP.Flow(ctx, { path: [V3(cx - 3.0, y0 + 3.0, cz - 0.45), V3(cx - 1.5, y0 + 3.4, cz - 0.45), V3(cx - 0.5, y0 + 2.85, cz + 0.5)], count: 26, size: 0.11, color: "#ffd23f", speed: 1.6 });
+        const acFlow = new PP.Flow(ctx, { path: [V3(cx + 0.7, y0 + 2.1, cz + 0.5), V3(cx + 2.35, y0 + 2.4, cz - 0.4), V3(cx + 3.05, y0 + 2.1, cz - 0.45)], count: 26, size: 0.11, color: "#ff8a3d", speed: 1.6 });
+        // 파형 판
+        const gT = new B.DynamicTexture("invWave", { width: 1100, height: 420 }, scene, true);
+        const gp = B.MeshBuilder.CreatePlane("invBoard", { width: 7.4, height: 2.8 }, scene); gp.position.set(cx + 0.0, y0 + 4.2 + 1.9, cz + 1.2); gp.material = boardMat("invBoardMat", gT); gp.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(gp);
+        PP.info(gp, "인버터 속 파형", "노랑: 스위치가 만든 펄스(켜진 시간의 길이가 사인 모양으로 바뀜, PWM). 주황: 필터를 지난 매끈한 60 Hz 교류. 실제 스위칭은 1초에 수천 ~ 수만 번이라 화면에서는 아주 느리게 보였다.");
+        ctx.label("인버터 속 — 직류를 교류로", V3(cx, y0 + 7.9, cz), { cls: "big", maxDist: 90 });
+        ctx.label("직류 입력", V3(cx - 3.0, y0 + 3.6, cz - 0.6), { cls: "val", ...MD4 });
+        ctx.label("직류 축전기", V3(cx - 1.5, y0 + 0.5, cz - 0.6), MD4);
+        ctx.label("스위치 4 개 (H 브리지)", V3(cx + 0.1, y0 + 3.35, cz + 0.3), { cls: "val", ...MD4 });
+        ctx.label("필터 코일", V3(cx + 2.35, y0 + 3.4, cz - 0.4), MD4);
+        ctx.label("60 Hz 교류 출력", V3(cx + 3.1, y0 + 4.0, cz - 0.6), { cls: "hot", ...MD4 });
+        let ph = 0, dT = 0;
+        const N = 22; // 한 주기 안의 펄스 수 (보기 쉽게 줄임)
+        const draw = (amp) => {
+          const g = gT.getContext(), W = 1100, H = 420, mid = 220, A = 150, L = 30, R = 1070;
+          g.fillStyle = "#0e1e2c"; g.fillRect(0, 0, W, H); g.strokeStyle = "rgba(255,255,255,.2)"; g.lineWidth = 2; g.beginPath(); g.moveTo(L, mid); g.lineTo(R, mid); g.stroke();
+          const span = 2 * TAU, X = (a) => L + ((a - (ph - span)) / span) * (R - L);
+          g.strokeStyle = "#ffd23f"; g.lineWidth = 3; g.beginPath(); let prev = null;
+          for (let i = 0; i <= 900; i++) { const a = ph - span + (span * i) / 900, ref = 0.9 * Math.sin(a), tri = Math.abs(((a * N) / TAU) % 2 - 1) * 2 - 1, on = (ref > tri ? 1 : -1) * (amp > 0.02 ? 1 : 0);
+            const y = mid - on * A; if (prev === null) g.moveTo(X(a), y); else if (prev !== y) { g.lineTo(X(a), prev); g.lineTo(X(a), y); } else g.lineTo(X(a), y); prev = y; }
+          g.stroke();
+          g.strokeStyle = "#ff8a3d"; g.lineWidth = 7; g.beginPath(); for (let i = 0; i <= 300; i++) { const a = ph - span + (span * i) / 300; const y = mid - 0.9 * amp * A * Math.sin(a); i ? g.lineTo(X(a), y) : g.moveTo(X(a), y); } g.stroke();
+          g.font = "bold 26px sans-serif"; g.textAlign = "left"; g.fillStyle = "#ffd23f"; g.fillText("스위치 출력 (PWM 펄스)", L + 6, 34); g.fillStyle = "#ff8a3d"; g.fillText("필터 지난 교류 60 Hz", L + 6, H - 14);
+          gT.update(); };
+        return {
+          C: V3(cx, y0 + 3.0, cz),
+          update(dt, gr) {
+            ph += dt * 1.1; const ref = 0.9 * Math.sin(ph), tri = Math.abs(((ph * N) / TAU) % 2 - 1) * 2 - 1, pos = ref > tri, on = gr > 0.02;
+            const lit = (m, b) => m.emissiveColor.set(b ? 1.0 : 0.05, b ? 0.62 : 0.05, b ? 0.12 : 0.06);
+            lit(swM[0], on && pos); lit(swM[3], on && pos); lit(swM[1], on && !pos); lit(swM[2], on && !pos);
+            dcFlow.density = gr; dcFlow.update(dt, 0.3 + gr); acFlow.density = gr; acFlow.update(dt, 0.3 + gr);
+            fan.rotation.y += dt * 6 * (0.2 + gr); fanB.rotation.y = fan.rotation.y;
+            dT -= dt; if (dT <= 0 && B.Vector3.Distance(scene.activeCamera.position, gp.position) < 70) { dT = 0.06; draw(gr); }
+          },
+        };
+      })();
+
+      // (3) ESS: 낮에 남는 전기를 배터리에 모았다가 해가 진 뒤 내보낸다
+      const ess = (() => {
+        const cx = -5, cz = -22;
+        const cm = M.mat("essCont", { color: "#e8ecef", spec: 0.25, double: true });
+        const parts = []; const bx = (w, h, d, x, y, z) => { const b = B.MeshBuilder.CreateBox("essP", { width: w, height: h, depth: d }, scene); b.position.set(x, y, z); parts.push(b); };
+        bx(6.1, 2.6, 0.1, cx, 1.3 + 0.2, cz + 1.2); bx(0.1, 2.6, 2.44, cx - 3.05, 1.5, cz); bx(0.1, 2.6, 2.44, cx + 3.05, 1.5, cz); bx(6.2, 0.1, 2.5, cx, 2.85, cz); bx(6.2, 0.2, 2.5, cx, 0.1, cz);
+        const cont = B.Mesh.MergeMeshes(parts, true); cont.material = cm;
+        const front = B.MeshBuilder.CreateBox("essFront", { width: 6.1, height: 2.6, depth: 0.1 }, scene); front.position.set(cx, 1.5, cz - 1.2); front.material = cm; front.isVisible = false;
+        ctx.shells.push({ shell: cont, cut: front, fullMat: cm });
+        PP.info(cont, "에너지 저장 장치 (ESS)", "리튬 이온 배터리를 가득 채운 컨테이너. 햇빛이 강한 낮에 남는 전기를 모았다가 해가 진 저녁에 내보내, 들쭉날쭉한 태양광 출력을 고르게 한다. 앞벽을 잘라 안을 보였다.");
+        const rackM = M.mat("essRack", { color: "#2c333b", spec: 0.3 }), modM = M.mat("essMod", { color: "#55606b", spec: 0.3 });
+        const rack = B.MeshBuilder.CreateBox("essRackB", { width: 0.9, height: 2.3, depth: 0.9 }, scene); rack.material = rackM;
+        const mod = B.MeshBuilder.CreateBox("essModB", { width: 0.8, height: 0.22, depth: 0.85 }, scene); mod.material = modM;
+        const bar = B.MeshBuilder.CreateBox("essBar", { width: 0.6, height: 0.06, depth: 0.02 }, scene); bar.material = M.mat("essBarMat", { color: "#5dff8a", unlit: true });
+        const NR = 5, NMd = 8, barBuf = new Float32Array(16 * NR * NMd);
+        for (let r = 0; r < NR; r++) { const x = cx - 2.3 + r * 1.15; rack.thinInstanceAdd(B.Matrix.Translation(x, 1.35, cz + 0.55));
+          for (let k = 0; k < NMd; k++) mod.thinInstanceAdd(B.Matrix.Translation(x, 0.45 + k * 0.27, cz + 0.5)); }
+        bar.thinInstanceSetBuffer("matrix", barBuf, 16, false); bar.alwaysSelectAsActiveMesh = true;
+        PP.info(mod, "배터리 모듈", "리튬 이온 셀 수십 개를 묶은 모듈. 초록 막대가 충전된 정도이다. 충전할 때는 전기 에너지가 화학 에너지로, 내보낼 때는 다시 전기 에너지로 바뀐다.");
+        const inFlow = new PP.Flow(ctx, { path: [V3(-16.5, 0.6, -22), V3(-12, 0.6, -22), V3(cx - 3.1, 0.6, cz)], count: 22, size: 0.16, color: "#5dff8a", speed: 2 });
+        const outFlow = new PP.Flow(ctx, { path: [V3(cx - 3.1, 0.9, cz - 0.3), V3(-12, 0.9, -22.3), V3(-16.5, 0.9, -22.3)], count: 22, size: 0.16, color: "#ffb347", speed: 2 });
+        const tag = ctx.label("ESS", V3(cx, 3.6, cz), { cls: "val", maxDist: 80 });
+        const st = { soc: 0.45, mode: "" };
+        return {
+          C: V3(cx, 1.5, cz), st,
+          update(dt, gr) {
+            const net = gr - 0.42;             // 햇빛 출력 − 일정한 수요
+            st.soc = clamp(st.soc + net * dt * 0.025, 0.04, 0.98);
+            const charging = net > 0.03 && st.soc < 0.98, dis = net < -0.03 && st.soc > 0.04;
+            st.mode = charging ? "충전 중 (남는 태양광 저장)" : dis ? "방전 중 (부족한 전기 보탬)" : "대기";
+            inFlow.density = charging ? clamp(net * 2, 0.2, 1) : 0; inFlow.update(dt, 1); outFlow.density = dis ? clamp(-net * 2, 0.2, 1) : 0; outFlow.update(dt, 1);
+            for (let r = 0; r < NR; r++) for (let k = 0; k < NMd; k++) { const i = r * NMd + k, o = i * 16, x = cx - 2.3 + r * 1.15;
+              barBuf[o] = st.soc; barBuf[o + 5] = barBuf[o + 10] = barBuf[o + 15] = 1; barBuf[o + 12] = x - 0.3 + 0.3 * st.soc; barBuf[o + 13] = 0.45 + k * 0.27; barBuf[o + 14] = cz + 0.06; }
+            bar.thinInstanceBufferUpdated("matrix");
+            tag.el.textContent = `ESS 충전 ${(st.soc * 100).toFixed(0)} % · ${st.mode}`;
+          },
+        };
+      })();
+
       const s = { acc: 0, I: 0, eCount: 0, pairs: 0, pairRate: 0, passed: 0, G: 0, band: [], tAcc: 0 };
       const rnd = (a, b) => a + Math.random() * (b - a);
 
@@ -468,6 +679,7 @@
         // 직류 흐름 · 청소 로봇 · 분해 모형 · 일사계
         const gr = clamp(s.G / 1000, 0, 1);
         for (const f of dcFlows) { f.density = gr; f.update(dt, 0.3 + gr); }
+        ivLab.update(dt, s.G, !!ctx.val("shadeCell")); invLab.update(dt, gr); ess.update(dt, gr);
         s.robT = (s.robT || 0) + dt;
         robot.position.z = (TL / 2 - 0.6) * Math.sin(s.robT * 0.18); brush.rotation.x += dt * 8;
         const sep = 0.5 + 0.5 * Math.sin(s.robT * 0.5);
@@ -608,6 +820,9 @@
           panel: { label: "태양광 모듈", target: [-36, 3, -2], alpha: Math.PI + 0.6, beta: 1.15, radius: 40 },
           layers: { label: "모듈 분해", target: [8, 4.2, -20], alpha: -Math.PI / 2 - 0.35, beta: 1.15, radius: 15 },
           wiring: { label: "추적기·전선", target: [-40, 1.5, -15], alpha: -Math.PI / 2 - 0.4, beta: 1.12, radius: 30 },
+          curve: { label: "출력 곡선·MPPT", target: [ivLab.C.x, ivLab.C.y, ivLab.C.z], alpha: -Math.PI / 2 - 0.08, beta: 1.42, radius: 19 },
+          inverter: { label: "인버터 속", target: [invLab.C.x + 0.3, invLab.C.y + 0.8, invLab.C.z], alpha: -Math.PI / 2 - 0.25, beta: 1.32, radius: 15 },
+          ess: { label: "ESS", target: [ess.C.x - 2, ess.C.y, ess.C.z], alpha: -Math.PI / 2 - 0.35, beta: 1.25, radius: 16 },
           sky: { label: "구름과 출력", target: [-40, 18, 0], alpha: -Math.PI / 2 - 0.3, beta: 1.2, radius: 150 },
         },
         update,
@@ -622,6 +837,10 @@
             ["빛과 패널이 이루는 각", ((Math.acos(clamp(s.cosI, 0, 1)) * 180) / Math.PI).toFixed(0) + "° (0°가 수직)"],
             ["셀 하나의 전류", ctx.val("closed") ? (9.5 * s.G / 1000).toFixed(1) + " A" : "0 A"],
             ["셀 하나의 전압", s.G > 5 ? (0.6 + 0.026 * Math.log(Math.max(0.01, s.G / 1000))).toFixed(2) + " V" : "0 V"],
+            ["출력 곡선 모형: 최대 전력점", ivLab.st.Pmax.toFixed(0) + " W (" + ivLab.st.Vmp.toFixed(1) + " V)"],
+            ["MPPT 가 맞춘 출력", ivLab.st.P.toFixed(0) + " W (" + (ivLab.st.Pmax > 1 ? ((100 * ivLab.st.P) / ivLab.st.Pmax).toFixed(0) : "—") + " %)", "good"],
+            ["모듈 온도", ivLab.st.Tc.toFixed(0) + " °C", ivLab.st.Tc > 45 ? "warn" : ""],
+            ["ESS 충전 상태", (ess.st.soc * 100).toFixed(0) + " % · " + ess.st.mode],
             ["모듈 15장 출력 (효율 21 %)", ((15 * 1.95 * 0.21 * s.G) / 1000).toFixed(2) + " kW", "good"],
           ];
         },
