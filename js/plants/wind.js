@@ -90,6 +90,12 @@
       <li><b>발전기</b>: 회전하는 자석과 고정자 코일 사이의 <span class="key">전자기 유도</span>로 교류를 만든다. 바람에 따라 회전수가 변하므로 <b>전력 변환 장치</b>가 60 Hz 로 맞춘다.</li>
       <li><b>피치 제어</b>: 바람이 너무 세면 날개를 비틀어(피치 각을 키워) 받는 힘을 줄인다. 25 m/s 이상이면 날개를 바람과 나란히 하고 브레이크를 건다.</li>
     </ol>
+    <h3>베츠 한계 ('베츠 한계' 시점)</h3>
+    <p>날개가 바람의 에너지를 빼앗으면 바람이 느려지고, 같은 양의 공기가 지나가려면 흐름관이 넓어진다. 회전면에서 바람이 처음의 <b>2/3</b>, 멀리 뒤에서 <b>1/3</b> 로 느려질 때 가장 많은 에너지를 얻으며, 그때도 최대 <b>16/27 ≈ 59 %</b> 이다. 바람을 완전히 멈추면 뒤의 공기가 빠져나가지 못해 새 바람도 들어오지 못하기 때문이다.</p>
+    <h3>기어 없는 직접 구동형 ('직접 구동 발전기' 시점)</h3>
+    <p>날개 축에 지름 수 m 의 링 발전기를 바로 붙인다. 회전은 1분에 10 바퀴 남짓으로 느리지만 자석이 60 개라 코일 속 자기장이 1초에 수 번 바뀐다. 이렇게 만든 낮은 주파수의 전기를 <b>변환기</b>가 직류로 바꾼 뒤 다시 60 Hz 교류로 만들어 보낸다.</p>
+    <h3>기초 ('기초 단면' 시점)</h3>
+    <p>바람이 회전면을 미는 힘(추력)은 수십 ~ 수백 톤에 이르고, 이 힘이 높이 100 m 에서 작용해 타워 밑동을 넘어뜨리려는 큰 <b>돌림힘(모멘트 = 힘 × 거리)</b>이 생긴다. 지름 약 20 m 의 무거운 철근 콘크리트 기초와 그 위를 덮은 흙의 무게, 앵커 볼트가 이를 버틴다.</p>
     <p class="note">간단한 소형 풍력기나 직접 구동형(기어 없음)은 극이 아주 많은 발전기를 써서 느린 회전으로도 충분한 주파수를 얻는다(f = 극 수 × rpm / 120).</p>`,
     build(ctx) {
       const { scene, M } = ctx;
@@ -563,6 +569,175 @@
       ctx.label("기상 관측탑", V3(mx, MH + 1.5, mz));
       ctx.label("변전소", V3(ssx, 11.5, ssz));
 
+      /* ── 4차 정밀화: 베츠 한계 흐름관 · 직접 구동 발전기 · 기초 단면 ── */
+      const MD4 = { maxDist: 46 };
+      const mkArrow = (name, col, dia = 0.14) => {
+        const n = new B.TransformNode(name, scene), m = M.mat(name + "M", { color: col, unlit: true });
+        const sh = B.MeshBuilder.CreateCylinder(name + "S", { height: 1, diameter: dia }, scene); sh.parent = n; sh.material = m;
+        const hd = B.MeshBuilder.CreateCylinder(name + "H", { height: dia * 3.4, diameterTop: 0, diameterBottom: dia * 3 }, scene); hd.parent = n; hd.material = m;
+        for (const q of [sh, hd]) { q.isPickable = false; q.metadata = { noShadow: true }; }
+        return { n, set(from, vec) {
+          const Ln = vec.length(); n.setEnabled(Ln > 0.05); if (Ln <= 0.05) return;
+          const d = vec.scale(1 / Ln), ax = B.Vector3.Cross(B.Axis.Y, d), ang = Math.acos(clamp(d.y, -1, 1));
+          n.position.copyFrom(from); n.rotationQuaternion = ax.length() > 1e-6 ? B.Quaternion.RotationAxis(ax.normalize(), ang) : (d.y > 0 ? B.Quaternion.Identity() : B.Quaternion.RotationAxis(B.Axis.X, Math.PI));
+          const hl = dia * 3.4, sl = Math.max(0.01, Ln - hl); sh.scaling.y = sl; sh.position.y = sl / 2; hd.position.y = sl + hl / 2; } };
+      };
+
+      // (1) 베츠 한계: 회전면 앞뒤로 바람이 느려지며 흐름관이 넓어진다
+      const betz = (() => {
+        const bx = -40, bz = -30, by = Math.max(0, terrainH(bx, bz)), C = V3(bx, by + 6.9, bz);
+        const XL = 9, RD = 1.6;
+        const ped = B.MeshBuilder.CreateBox("btPed", { width: 2 * XL + 2, height: 1.4, depth: 6 }, scene); ped.position.set(bx, by + 0.7, bz); ped.material = afPed.material;
+        PP.info(ped, "베츠 한계 모형", "풍력기 회전면을 지나는 바람의 흐름관을 옆에서 본 모형. 바람이 날개에 에너지를 넘겨주면 느려지고, 느려진 공기는 같은 양이 지나가려고 옆으로 넓게 퍼진다.");
+        const back = B.MeshBuilder.CreatePlane("btBack", { width: 2 * XL + 2, height: 9.6 }, scene); back.position.set(bx, C.y - 0.2, bz + 2.6); back.material = afBack.material; back.isPickable = false;
+        const uAt = (x, a) => 1 - a * (1 + x / Math.hypot(x, RD));          // 바람 속도 / 먼 앞 바람 속도 (작동 원판 이론)
+        const rAt = (x, a) => RD * Math.sqrt(uAt(0, a) / Math.max(0.05, uAt(x, a)));
+        const NPT = 60, path = []; for (let i = 0; i <= NPT; i++) path.push(V3(-XL + (2 * XL * i) / NPT, 0, 0));
+        let aCur = 1 / 3;
+        const tubeM = M.mat("btTube", { color: "#7fc8ff", alpha: 0.16, spec: 0.6, double: true }); tubeM.backFaceCulling = false;
+        const mkTube = (inst) => B.MeshBuilder.CreateTube("btTube", { path, radiusFunction: (i) => rAt(path[i].x, aCur), tessellation: 40, updatable: true, sideOrientation: B.Mesh.DOUBLESIDE, instance: inst }, scene);
+        const tube = mkTube(); tube.position.copyFrom(C); tube.material = tubeM; tube.metadata = { noShadow: true, noOcclude: true };
+        PP.info(tube, "흐름관", "회전면을 지나가는 공기만 골라 그 둘레를 이은 관. 앞쪽에서는 좁고, 날개를 지나 느려진 뒤쪽에서는 넓다 — 1초에 지나가는 공기의 양(밀도 × 넓이 × 속도)이 어디서나 같기 때문이다.");
+        const disk = B.MeshBuilder.CreateCylinder("btDisk", { height: 0.04, diameter: 2 * RD, tessellation: 48 }, scene); disk.rotation.z = Math.PI / 2; disk.position.copyFrom(C); disk.material = M.mat("btDiskMat", { color: "#ffffff", alpha: 0.18, unlit: true }); disk.isPickable = false;
+        const rot = new B.TransformNode("btRotor", scene); rot.position.copyFrom(C);
+        const bl = B.MeshBuilder.CreateBox("btBlade", { width: 0.06, height: RD - 0.15, depth: 0.22 }, scene); bl.parent = rot; bl.material = M.white;
+        for (let k = 0; k < 3; k++) bl.thinInstanceAdd(B.Matrix.Translation(0, (RD - 0.15) / 2 + 0.12, 0).multiply(B.Matrix.RotationX((k * TAU) / 3)));
+        const hubB = B.MeshBuilder.CreateSphere("btHub", { diameter: 0.34 }, scene); hubB.parent = rot; hubB.material = M.white;
+        const mast = B.MeshBuilder.CreateCylinder("btMast", { height: C.y - by - 1.4, diameter: 0.18 }, scene); mast.position.set(bx, by + 1.4 + (C.y - by - 1.4) / 2, bz); mast.material = M.steel;
+        PP.info(bl, "회전면 (날개)", "바람이 날개를 돌리며 운동 에너지를 넘겨주는 곳. 회전면 바로 앞뒤에서 압력이 확 바뀐다(앞은 높고 뒤는 낮다).");
+        // 공기 알갱이
+        const NB = 380, dot = B.MeshBuilder.CreateSphere("btDot", { diameter: 0.11, segments: 5 }, scene);
+        dot.material = M.mat("btDotMat", { color: "#ffffff", unlit: true }); dot.parent = tube; dot.isPickable = false; dot.alwaysSelectAsActiveMesh = true; dot.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(dot);
+        const dB = new Float32Array(16 * NB), cB = new Float32Array(4 * NB), Q = [];
+        for (let i = 0; i < NB; i++) { const rr = Math.sqrt(Math.random()) * 0.97, aa = Math.random() * TAU; Q.push({ x: -XL + Math.random() * 2 * XL, c: rr * Math.cos(aa), s: rr * Math.sin(aa) }); dB[i * 16 + 15] = 1; cB[i * 4 + 3] = 1; }
+        dot.thinInstanceSetBuffer("matrix", dB, 16, false); dot.thinInstanceSetBuffer("color", cB, 4, false);
+        // 아래 그래프 (속도·압력)
+        const gT = new B.DynamicTexture("btGraph", { width: 1300, height: 250 }, scene, true), GW = 2 * XL;
+        const gm = new B.StandardMaterial("btGraphMat", scene); gm.emissiveTexture = gT; gm.disableLighting = true; gm.diffuseColor = B.Color3.Black(); gm.backFaceCulling = false;
+        const gp = B.MeshBuilder.CreatePlane("btGraphPlane", { width: GW, height: 2.5 }, scene); gp.material = gm; gp.position.set(bx, by + 2.75, bz - 2.0); gp.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(gp);
+        PP.info(gp, "바람의 속도와 압력", "주황: 바람의 속도 — 회전면에서 처음의 2/3, 멀리 뒤에서 1/3 이 될 때 에너지를 가장 많이 얻는다. 빨강: 압력 — 회전면 바로 앞에서 높아졌다가 회전면을 지나며 뚝 떨어진다. 이 압력 차이가 날개를 미는 힘이다.");
+        const drawG = (a) => { const g = gT.getContext(), W = 1300, Hh = 250, X = (x) => ((x + XL) / GW) * W, Y = (u) => Hh - 26 - u * (Hh - 70);
+          g.fillStyle = "#0e1e2c"; g.fillRect(0, 0, W, Hh); g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(X(0) - 3, 0, 6, Hh);
+          g.lineWidth = 7; g.strokeStyle = "#ffb347"; g.beginPath(); for (let i = 0; i <= 200; i++) { const x = -XL + (GW * i) / 200; i ? g.lineTo(X(x), Y(uAt(x, a))) : g.moveTo(X(x), Y(uAt(x, a))); } g.stroke();
+          const pr = (x) => { const u = uAt(x, a); return x < 0 ? 0.32 + 0.5 * (1 - u * u) : 0.32 + 0.5 * ((1 - 2 * a) ** 2 - u * u); };
+          g.strokeStyle = "#ff6b5a"; g.lineWidth = 6; g.beginPath(); for (let i = 0; i <= 200; i++) { const x = -XL + (GW * i) / 200; i ? g.lineTo(X(x), Y(pr(x))) : g.moveTo(X(x), Y(pr(x))); } g.stroke();
+          g.font = "bold 26px sans-serif"; g.textAlign = "left"; g.fillStyle = "#ffb347"; g.fillText("바람 속도", 14, Y(1) - 10); g.fillStyle = "#ff6b5a"; g.fillText("압력", 14, Y(0.32) + 34);
+          g.textAlign = "center"; g.fillStyle = "#ffffff"; g.fillText("회전면", X(0), 30);
+          g.fillStyle = "#ffb347"; g.fillText(`${(uAt(0, a) * 100).toFixed(0)} %`, X(0) + 70, Y(uAt(0, a)) - 12); g.fillText(`${(uAt(XL, a) * 100).toFixed(0)} %`, X(XL) - 60, Y(uAt(XL, a)) - 12);
+          gT.update(); };
+        drawG(aCur);
+        const aIn = mkArrow("btIn", "#58b6ff", 0.16), aOut = mkArrow("btOut", "#9fd2ff", 0.16);
+        const tIn = ctx.label("바람 v", V3(0, 0, 0), { cls: "cool", ...MD4 }), tDisk = ctx.label("회전면", V3(bx, C.y + RD + 0.9, bz - 0.3), MD4), tOut = ctx.label("느려지고 넓어짐", V3(0, 0, 0), { cls: "cool", ...MD4 });
+        ctx.label("베츠 한계 — 바람 에너지를 다 얻을 수 없는 까닭", V3(bx, C.y + 4.6, bz), { cls: "big", maxDist: 90 });
+        let shownA = -1;
+        return { C,
+          update(dt, v, a, rpmVis) {
+            aCur = clamp(a, 0, 0.4);
+            if (Math.abs(aCur - shownA) > 0.004) { mkTube(tube); drawG(aCur); shownA = aCur; }
+            rot.rotation.x += rpmVis * dt;
+            const vv = 0.55 + 0.11 * Math.min(v, 14), step = Math.min(dt, 0.05);
+            for (let i = 0; i < NB; i++) { const q = Q[i], u = uAt(q.x, aCur);
+              q.x += vv * u * step; if (q.x > XL) q.x = -XL + Math.random() * 0.4;
+              const r = rAt(q.x, aCur), o = i * 16, c = i * 4;
+              dB[o] = dB[o + 5] = dB[o + 10] = v > 0.2 ? 1 : 0; dB[o + 12] = q.x; dB[o + 13] = q.c * r; dB[o + 14] = q.s * r;
+              const t = clamp((u - 0.33) / 0.67, 0, 1); cB[c] = lerp(0.45, 0.85, t); cB[c + 1] = lerp(0.6, 0.95, t); cB[c + 2] = 1; }
+            dot.thinInstanceBufferUpdated("matrix"); dot.thinInstanceBufferUpdated("color");
+            aIn.set(V3(bx - XL + 0.2, C.y + rAt(-XL, aCur) + 0.9, bz - 0.4), V3(1.6 * clamp(v / 10, 0, 1.4), 0, 0));
+            aOut.set(V3(bx + XL - 2.6, C.y + rAt(XL, aCur) + 0.9, bz - 0.4), V3(1.6 * clamp(v / 10, 0, 1.4) * uAt(XL, aCur), 0, 0));
+            tIn.pos.set(bx - XL + 1.0, C.y + rAt(-XL, aCur) + 1.7, bz - 0.4); tOut.pos.set(bx + XL - 2.2, C.y + rAt(XL, aCur) + 1.7, bz - 0.4);
+            void tDisk;
+          },
+        };
+      })();
+
+      // (2) 직접 구동형 링 발전기: 기어 없이 회전자에 붙은 자석 60 개가 코일 72 개 앞을 지나간다
+      const ddg = (() => {
+        const gx = 32, gz = -30, gy = Math.max(0, terrainH(gx, gz)), C = V3(gx, gy + 5.2, gz), NM = 60, NC = 72, RM = 2.55, RC = 3.05;
+        const ped = B.MeshBuilder.CreateBox("ddPed", { width: 9, height: 1.4, depth: 4.4 }, scene); ped.position.set(gx, gy + 0.7, gz); ped.material = afPed.material;
+        for (const sx of [-1, 1]) { const leg = B.MeshBuilder.CreateBox("ddLeg", { width: 0.6, height: C.y - gy - 1.4 - 2.6, depth: 1.6 }, scene); leg.position.set(gx + sx * 2.4, gy + 1.4 + (C.y - gy - 1.4 - 2.6) / 2, gz + 0.6); leg.material = M.darkSteel; }
+        PP.info(ped, "직접 구동형 발전기 모형", "증속기(기어) 없이 날개 축에 아주 큰 링 모양 발전기를 바로 붙인 방식. 기어가 없어 고장이 적고 조용하다. 해상 풍력에 많이 쓴다.");
+        const st = B.MeshBuilder.CreateTorus("ddStator", { diameter: 2 * (RC + 0.42), thickness: 0.5, tessellation: 96 }, scene); st.rotation.x = Math.PI / 2; st.position.set(gx, C.y, gz + 0.1); st.material = M.mat("ddStatorMat", { color: "#7c8792", metal: true });
+        PP.info(st, "고정자 틀", "코일을 붙인 둥근 철심. 움직이지 않는다.");
+        const coil = B.MeshBuilder.CreateBox("ddCoil", { width: 0.2, height: 0.42, depth: 1.0 }, scene);
+        const cm = M.mat("ddCoilMat", { color: "#ffffff", spec: 0.5 }); cm.emissiveColor = new B.Color3(0.18, 0.18, 0.18); coil.material = cm; if (ctx.glow) ctx.glow.addExcludedMesh(coil);
+        const cBuf = new Float32Array(4 * NC);
+        for (let k = 0; k < NC; k++) { const a = (k / NC) * TAU; coil.thinInstanceAdd(B.Matrix.RotationZ(a - Math.PI / 2).multiply(B.Matrix.Translation(gx + RC * Math.cos(a), C.y + RC * Math.sin(a), gz))); cBuf[k * 4 + 3] = 1; }
+        coil.thinInstanceSetBuffer("color", cBuf, 4, false);
+        PP.info(coil, "고정자 코일 (72 개)", "자석이 앞을 지나갈 때마다 코일 속 자기장이 N → S 로 바뀌며 전자기 유도로 기전력이 생긴다. 빛나는 색(주황 +, 하늘 −)이 그 순간 기전력의 방향과 크기이다.");
+        const rot = new B.TransformNode("ddRotor", scene); rot.position.copyFrom(C);
+        const rim = B.MeshBuilder.CreateTorus("ddRim", { diameter: 2 * (RM - 0.3), thickness: 0.42, tessellation: 96 }, scene); rim.rotation.x = Math.PI / 2; rim.parent = rot; rim.material = M.darkSteel;
+        const mN = B.MeshBuilder.CreateBox("ddMagN", { width: 0.22, height: 0.34, depth: 0.9 }, scene), mS = B.MeshBuilder.CreateBox("ddMagS", { width: 0.22, height: 0.34, depth: 0.9 }, scene);
+        mN.material = M.mat("ddN", { color: "#d8453a", spec: 0.5 }); mS.material = M.mat("ddS", { color: "#3a72d8", spec: 0.5 });
+        for (const m of [mN, mS]) m.parent = rot;
+        for (let k = 0; k < NM; k++) { const a = (k / NM) * TAU; (k % 2 ? mS : mN).thinInstanceAdd(B.Matrix.RotationZ(a - Math.PI / 2).multiply(B.Matrix.Translation(RM * Math.cos(a), RM * Math.sin(a), 0))); }
+        PP.info(mN, "영구 자석 (60 개)", "N 극(빨강)과 S 극(파랑)을 번갈아 붙인 강한 네오디뮴 자석. 날개와 함께 1분에 10 바퀴 남짓 천천히 돈다. 자석이 많을수록 느리게 돌아도 코일 속 자기장이 자주 바뀐다.");
+        PP.info(mS, "영구 자석 (60 개)", "N 극(빨강)과 S 극(파랑)을 번갈아 붙인 자석.");
+        const sp = B.MeshBuilder.CreateBox("ddSpoke", { width: 0.22, height: RM - 0.6, depth: 0.3 }, scene); sp.parent = rot; sp.material = M.steel;
+        for (let k = 0; k < 6; k++) sp.thinInstanceAdd(B.Matrix.Translation(0, (RM - 0.6) / 2 + 0.3, 0).multiply(B.Matrix.RotationZ((k * TAU) / 6)));
+        const hb = B.MeshBuilder.CreateCylinder("ddHub", { height: 1.0, diameter: 0.9, tessellation: 32 }, scene); hb.rotation.x = Math.PI / 2; hb.parent = rot; hb.material = M.steel;
+        const shaft = B.MeshBuilder.CreateCylinder("ddShaft", { height: 2.6, diameter: 0.5, tessellation: 24 }, scene); shaft.rotation.x = Math.PI / 2; shaft.position.set(gx, C.y, gz + 1.4); shaft.material = M.steel;
+        const nose = B.MeshBuilder.CreateBox("ddFrame", { width: 1.4, height: 2.8, depth: 1.4 }, scene); nose.position.set(gx, C.y - 1.6, gz + 2.0); nose.material = M.darkSteel;
+        ctx.label("기어 없는 직접 구동 발전기", V3(gx, C.y + RC + 1.4, gz), { cls: "big", maxDist: 90 });
+        ctx.label("영구 자석 60 개", V3(gx - 1.6, C.y + 1.0, gz - 0.8), { cls: "val", ...MD4 });
+        ctx.label("코일 72 개", V3(gx + 2.6, C.y + 2.6, gz - 0.8), MD4);
+        const fTag = ctx.label("발전기 주파수", V3(gx, C.y - RC - 0.9, gz - 0.8), { cls: "val", ...MD4 });
+        return {
+          C, update(theta, omega) {
+            rot.rotation.z = theta;
+            const p = NM / 2, w = clamp(omega / 1.3, 0, 1.2);
+            for (let k = 0; k < NC; k++) { const a = (k / NC) * TAU, e = Math.sin(p * (a - theta)) * w, c = k * 4, m = Math.abs(e);
+              if (e >= 0) { cBuf[c] = lerp(0.75, 1.0, m); cBuf[c + 1] = lerp(0.42, 0.72, m); cBuf[c + 2] = lerp(0.2, 0.18, m); }
+              else { cBuf[c] = lerp(0.75, 0.25, m); cBuf[c + 1] = lerp(0.42, 0.85, m); cBuf[c + 2] = lerp(0.2, 1.0, m); } }
+            coil.thinInstanceBufferUpdated("color");
+            const f = (p * omega) / TAU; fTag.el.textContent = `발전기 주파수 ${f.toFixed(1)} Hz → 변환기가 60 Hz 로`;
+          },
+        };
+      })();
+
+      // (3) 기초 단면: 흙 속 팔각 철근 콘크리트 기초 · 앵커 볼트 케이지
+      const fndLab = (() => {
+        const fx = 52, fz = -30, fy = Math.max(0, terrainH(fx, fz)), top = fy + 4.2;
+        const soilM = M.mat("fdSoil", { color: "#8a6a48", alpha: 0.3, double: true }), soilM2 = M.mat("fdSoil2", { color: "#5d4a34", alpha: 0.35, double: true });
+        const soil = B.MeshBuilder.CreateBox("fdSoil", { width: 10, height: 3.2, depth: 6 }, scene); soil.position.set(fx, fy + 0.6 + 1.6, fz); soil.material = soilM; soil.metadata = { noShadow: true, noOcclude: true };
+        const topSoil = B.MeshBuilder.CreateBox("fdTop", { width: 10, height: 0.6, depth: 6 }, scene); topSoil.position.set(fx, top - 0.3 + 0.0, fz); topSoil.material = soilM2; topSoil.metadata = { noShadow: true, noOcclude: true };
+        const base = B.MeshBuilder.CreateBox("fdBase", { width: 10.4, height: 0.6, depth: 6.4 }, scene); base.position.set(fx, fy + 0.3, fz); base.material = afPed.material;
+        PP.info(soil, "흙 (되메우기)", "기초 위를 흙으로 다시 덮는다. 흙의 무게까지 더해져 기초가 넘어가지 않게 누른다.");
+        const conc = M.concreteGlass || M.mat("fdConc", { color: "#c8c4bb", alpha: 0.35 });
+        const foot = B.MeshBuilder.CreateCylinder("fdFoot", { height: 1.0, diameterTop: 5.2, diameterBottom: 7.6, tessellation: 8 }, scene); foot.position.set(fx, fy + 1.3, fz); foot.material = conc; foot.metadata = { noOcclude: true };
+        const slab = B.MeshBuilder.CreateCylinder("fdSlab", { height: 0.6, diameter: 7.6, tessellation: 8 }, scene); slab.position.set(fx, fy + 0.9 + 0.0, fz); slab.material = conc; slab.metadata = { noOcclude: true };
+        const pedc = B.MeshBuilder.CreateCylinder("fdPed", { height: 2.4, diameter: 2.8, tessellation: 32 }, scene); pedc.position.set(fx, fy + 1.8 + 1.2, fz); pedc.material = conc; pedc.metadata = { noOcclude: true };
+        PP.info(foot, "기초 (철근 콘크리트)", "지름 약 20 m, 두께 3 m 남짓의 팔각형 판. 콘크리트 수백 m³(무게 1000 톤 넘게)를 붓는다. 바람이 높이 100 m 의 회전자를 밀면 타워 밑동을 넘어뜨리려는 큰 돌림힘(모멘트)이 생기는데, 넓고 무거운 기초가 이를 버틴다.");
+        PP.info(pedc, "받침대 (페데스탈)", "기초 가운데 솟은 원기둥. 타워 맨 아래 플랜지를 이 위에 올리고 앵커 볼트로 조인다.");
+        const rb = M.mat("fdRebar", { color: "#9a5a32", metal: true });
+        const rx = B.MeshBuilder.CreateCylinder("fdRebarX", { height: 7.0, diameter: 0.04, tessellation: 5 }, scene), rz = B.MeshBuilder.CreateCylinder("fdRebarZ", { height: 7.0, diameter: 0.04, tessellation: 5 }, scene); rx.material = rz.material = rb;
+        rx.rotation.z = Math.PI / 2; rx.bakeCurrentTransformIntoVertices(); rz.rotation.x = Math.PI / 2; rz.bakeCurrentTransformIntoVertices();
+        for (const y of [fy + 0.72, fy + 1.12]) for (let k = -10; k <= 10; k++) { const w = 3.5 * Math.cos(Math.asin(Math.min(0.99, Math.abs(k) / 10.5))) / 3.5; rx.thinInstanceAdd(B.Matrix.Scaling(w, 1, 1).multiply(B.Matrix.Translation(fx, y, fz + k * 0.33))); rz.thinInstanceAdd(B.Matrix.Scaling(1, 1, w).multiply(B.Matrix.Translation(fx + k * 0.33, y, fz))); }
+        PP.info(rx, "철근", "콘크리트는 누르는 힘에는 강하지만 당기는 힘에는 약하다. 그래서 아래위로 철근을 촘촘히 그물처럼 넣어 당기는 힘을 철근이 맡게 한다.");
+        const bolt = B.MeshBuilder.CreateCylinder("fdBolt", { height: 3.6, diameter: 0.07, tessellation: 6 }, scene); bolt.material = M.mat("fdBoltMat", { color: "#d8c24a", metal: true });
+        for (const r of [1.05, 1.3]) for (let k = 0; k < 36; k++) { const a = (k / 36) * TAU; bolt.thinInstanceAdd(B.Matrix.Translation(fx + r * Math.cos(a), fy + 0.8 + 1.8, fz + r * Math.sin(a))); }
+        const ring = B.MeshBuilder.CreateTorus("fdEmbed", { diameter: 2.35, thickness: 0.12, tessellation: 48 }, scene); ring.position.set(fx, fy + 0.85, fz); ring.material = bolt.material;
+        PP.info(bolt, "앵커 볼트 케이지", "기초 바닥의 고리판에서 받침대 위까지 길게 이어진 굵은 볼트 수백 개. 위쪽 너트로 타워 플랜지를 세게 당겨 조여, 타워와 기초가 한 몸처럼 버티게 한다.");
+        const tw = B.MeshBuilder.CreateCylinder("fdTower", { height: 3.6, diameterTop: 2.2, diameterBottom: 2.4, tessellation: 40 }, scene); tw.position.set(fx, fy + 4.2 + 1.8, fz); tw.material = M.mat("towerStubMat", { color: "#eef0f2", spec: 0.4 });
+        const fl = B.MeshBuilder.CreateCylinder("fdFlange", { height: 0.2, diameter: 2.9, tessellation: 40 }, scene); fl.position.set(fx, fy + 4.3, fz); fl.material = M.steel;
+        PP.info(tw, "타워 밑동", "타워 맨 아래 토막. 플랜지(둥근 테)를 앵커 볼트로 기초에 조인다.");
+        const aT = mkArrow("fdThrust", "#ffd23f", 0.2), aM = mkArrow("fdLift", "#ff6b5a", 0.16), aW = mkArrow("fdWeight", "#7fe3ff", 0.2);
+        const tT = ctx.label("바람이 미는 힘 (추력)", V3(0, 0, 0), { cls: "val", ...MD4 }), tW = ctx.label("기초 + 흙의 무게", V3(fx + 2.8, fy + 0.4, fz - 3.4), { cls: "cool", ...MD4 }), tM = ctx.label("넘어뜨리려는 쪽은 들리려 함", V3(0, 0, 0), { cls: "hot", ...MD4 });
+        ctx.label("타워를 세우는 기초 (단면)", V3(fx, fy + 9.4, fz), { cls: "big", maxDist: 90 });
+        ctx.label("앵커 볼트", V3(fx - 1.3, fy + 3.4, fz - 1.6), MD4);
+        ctx.label("철근", V3(fx - 3.2, fy + 1.1, fz - 2.6), MD4);
+        return { C: V3(fx, fy + 4, fz),
+          update(T, dir) { // T: 추력 (MN), dir: 바람이 불어 가는 쪽
+            const L = clamp(T * 2.2, 0, 3.4);
+            aT.set(V3(fx, fy + 7.0, fz).subtract(dir.scale(L + 1.35)), dir.scale(L)); tT.pos.copyFrom(V3(fx, fy + 7.8, fz).subtract(dir.scale(L * 0.5 + 1.35)));
+            aW.set(V3(fx + 3.4, fy + 3.4, fz - 2.2), V3(0, -1.6, 0));
+            aM.set(V3(fx, fy + 1.0, fz).subtract(dir.scale(3.2)), V3(0, L * 0.35, 0)); tM.pos.copyFrom(V3(fx, fy + 2.3 + L * 0.35, fz).subtract(dir.scale(3.4))); tM.hidden = L < 0.3; tT.hidden = L < 0.1;
+            void tW;
+          },
+        };
+      })();
+
       const s = { yaw: ((210 - 90) * Math.PI) / 180, omega: 0, theta: 0, hsTheta: 0, pitch: 0, P: 0, mis: 0, anem: 0 };
       const hubWorld = new B.Vector3();
       const cams = {
@@ -575,6 +750,9 @@
         lift: { label: "날개 양력 원리", target: [-14, 6.6, -30], alpha: -Math.PI / 2, beta: 1.45, radius: 24 },
         section: { label: "날개 속 구조", target: [10, 4.6, -30], alpha: -Math.PI / 2 - 0.5, beta: 1.2, radius: 13 },
         offshore: { label: "해상 풍력", target: [-10, 25, -240], alpha: -Math.PI / 2 + 0.3, beta: 1.25, radius: 190 },
+        betzV: { label: "베츠 한계", target: [betz.C.x, betz.C.y - 1.6, betz.C.z], alpha: -Math.PI / 2, beta: 1.42, radius: 25 },
+        ddgV: { label: "직접 구동 발전기", target: [ddg.C.x, ddg.C.y - 0.6, ddg.C.z], alpha: -Math.PI / 2 - 0.35, beta: 1.32, radius: 15 },
+        fndV: { label: "기초 단면", target: [fndLab.C.x, fndLab.C.y, fndLab.C.z], alpha: -Math.PI / 2 - 0.15, beta: 1.2, radius: 19 },
         farm: { label: "풍력 단지", target: [20, 10, 20], alpha: -Math.PI / 2 - 0.9, beta: 1.05, radius: 190 },
       };
       const placeCam = (c, lx, lz, local) => {
@@ -692,6 +870,8 @@
             }
             afDot.thinInstanceBufferUpdated("matrix");
             s.W = Wm; s.alpha = (alpha * 180) / Math.PI; }
+          { const thr = (0.5 * RHO * AREA * v * v * 4 * a * (1 - a)) / 1e6; s.T = thr;
+            betz.update(dt, v, a, s.omega * 4); ddg.update(s.theta, s.omega); fndLab.update(thr, V3(1, 0, 0)); }
           // 시점 (나셀 방향을 따라)
           nac.computeWorldMatrix(true);
           placeCam(cams.nacelle, 0.45, 1, V3(-0.5, 0, 0));
@@ -714,6 +894,9 @@
             ["전기 출력", s.P.toFixed(2) + " MW", "good"],
             ["출력 계수 Cp", avail > 0.01 ? ((100 * s.P) / avail).toFixed(0) + " % (한계 59 %)" : "—"],
             ["날개 단면이 느끼는 바람 W", (s.W || 0).toFixed(0) + " m/s (바람의 " + (v > 0.1 ? ((s.W || 0) / v).toFixed(1) : "—") + "배)"],
+            ["바람이 날개를 미는 힘 (추력)", ((s.T || 0) * 1000).toFixed(0) + " kN"],
+            ["타워 밑동 돌림힘 (추력 × 높이 100 m)", ((s.T || 0) * 100).toFixed(0) + " MN·m", (s.T || 0) > 0.5 ? "warn" : ""],
+            ["직접 구동형이라면 (자석 60 개)", ((30 * rpm) / 60).toFixed(1) + " Hz → 변환기로 60 Hz"],
             ["받음각 α", (s.alpha || 0).toFixed(0) + "°", s.alpha < 2 ? "warn" : "good"],
             ["상태", v >= 25 ? "정지 풍속 — 날개 펼침·정지" : v < 3 ? "시동 풍속 미만" : v > 11.7 ? "정격 출력 — 피치 제어" : "발전 중", "wide " + (v >= 25 || v < 3 ? "bad" : "good")],
           ];
