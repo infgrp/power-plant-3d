@@ -11,6 +11,7 @@
     controls: [
       { id: "op", type: "select", label: "운전 방식", value: "flood", options: [["flood", "밀물 발전 (시화호)"], ["ebb", "썰물 발전 (라 랑스 등)"], ["two", "양방향 발전"]] },
       { id: "range", label: "조차 (밀물과 썰물의 높이 차)", min: 2, max: 9, step: 0.1, value: 6.5, fmt: (v) => v.toFixed(1) + " m", hint: "서해안은 조차가 커서(인천 약 8 m) 조력 발전에 알맞다. 사리(보름·그믐)에 크고 조금에 작다" },
+      { id: "autoRange", type: "check", label: "사리·조금에 따라 조차 자동으로 ('사리와 조금' 모형의 날짜)", value: false },
       { id: "head", label: "발전을 시작하는 낙차", min: 0.5, max: 3, step: 0.1, value: 1.2, fmt: (v) => v.toFixed(1) + " m" },
     ],
     explain: `
@@ -34,6 +35,10 @@
     <h3>양방향 발전식</h3>
     <p>밀물 때는 바다 → 호수, 썰물 때는 호수 → 바다로 흐르는 물로 모두 발전한다. 하루에 발전하는 시간이 길지만, 수차가 양쪽 흐름에서 모두 잘 돌아야 해서 효율이 조금 낮고, 수위가 한쪽으로 치우치지 않아 낙차가 작아진다.</p>
     <p>시화호 조력 발전소(2011)는 수차 10대, 설비 용량 254 MW 로 세계에서 가장 크다. 조석은 달의 운동으로 정해지므로 <b>몇 년 뒤의 발전량도 미리 알 수 있다</b>는 장점이 있지만, 조차가 큰 곳에만 지을 수 있고 갯벌 생태계에 영향을 준다.</p>
+    <h3>사리와 조금 ('사리와 조금' 시점)</h3>
+    <p>해도 바닷물을 당기지만 그 효과는 달의 약 46 % 이다. 보름·그믐에는 해·지구·달이 한 줄로 서 두 부풂이 겹쳐 조차가 가장 크고(<b>사리</b>), 상현·하현에는 직각이 되어 서로 깎아 가장 작다(<b>조금</b>). 그래서 조력 발전소의 발전량은 약 15 일 간격으로 늘었다 줄었다 한다. '사리·조금에 따라 조차 자동으로'를 켜면 모형의 날짜에 맞춰 조차가 바뀐다.</p>
+    <h3>조류 발전 ('조류 발전' 시점)</h3>
+    <p>둑으로 바다를 막는 대신, 좁은 물길에서 빠르게 흐르는 물살로 물속 풍차를 돌린다. 물살의 일률은 P = ½ ρ A v³ 로 풍력과 같은 꼴이지만, 바닷물의 밀도(1025 kg/m³)가 공기의 약 840 배라 느린 물살로도 큰 힘을 얻는다. 물살은 밀물과 썰물 사이에 가장 빠르고, 만조·간조 때(정조) 잠깐 멈춘 뒤 방향이 바뀐다.</p>
     <p class="note">화면은 12시간 25분을 약 1분으로 줄여 보여 준다. 실제 수차는 화면보다 조금 빠르게(약 64 rpm) 돈다.</p>`,
     build(ctx) {
       const { scene, M } = ctx;
@@ -473,14 +478,124 @@
       ctx.label("조석의 원리 (지구·달)", ED.add(V3(0, 8, 0)), { cls: "big" });
       ctx.label("시화호", V3(4.4, 0.4, 0), { node: earth, cls: "val" });
 
+      /* ── 3차 정밀화: 사리와 조금(태양·지구·달) · 조류 발전(울돌목형) ── */
+      const MD4 = { maxDist: 60 };
+      const boardMat4 = (name, tex) => { const m = new B.StandardMaterial(name, scene); m.emissiveTexture = tex; m.disableLighting = true; m.diffuseColor = B.Color3.Black(); m.backFaceCulling = false; return m; };
+
+      // (1) 사리·조금: 달과 해가 한 줄이면 두 부풂이 겹쳐 조차가 크고(사리), 직각이면 서로 깎아 작다(조금)
+      const spring = (() => {
+        const C = V3(-52, 46, 250), RM = 13, TMONTH = 120;   // 모형의 한 달 = 120 초
+        const root = new B.TransformNode("snRoot", scene); root.position.copyFrom(C);
+        const e = B.MeshBuilder.CreateSphere("snEarth", { diameter: 6, segments: 28 }, scene); e.parent = root; e.material = earth.material;
+        const bl = B.MeshBuilder.CreateSphere("snBulge", { diameter: 6.5, segments: 32 }, scene); bl.parent = root;
+        bl.material = M.mat("snBulgeMat", { color: "#4ab4ff", alpha: 0.34, spec: 0.9 }); bl.metadata = { noShadow: true, noOcclude: true };
+        const mn = B.MeshBuilder.CreateSphere("snMoon", { diameter: 2.0, segments: 20 }, scene); mn.parent = root; mn.material = moon.material;
+        const shadeM = M.mat("snMoonDark", { color: "#0a0d12", alpha: 0.82 });
+        const dark = B.MeshBuilder.CreateSphere("snMoonDark", { diameter: 2.04, segments: 20, slice: 0.5 }, scene); dark.parent = mn; dark.material = shadeM; dark.isPickable = false;
+        const orb = B.MeshBuilder.CreateTorus("snOrbit", { diameter: 2 * RM, thickness: 0.07, tessellation: 96 }, scene); orb.parent = root; orb.material = M.mat("orbitMat", {});
+        const sun = B.MeshBuilder.CreateSphere("snSun", { diameter: 7, segments: 24 }, scene); sun.position.copyFrom(C.add(V3(-36, 0, 0)));
+        sun.material = M.mat("snSunMat", { color: "#ffcf4a", unlit: true });
+        PP.info(sun, "해", "해도 바닷물을 당겨 부풀게 하지만, 아주 멀리 있어서 그 효과(기조력)는 달의 약 46 % 이다.");
+        PP.info(e, "사리와 조금", "달이 지구를 한 바퀴 도는 약 29.5 일 동안, 해·지구·달이 한 줄로 설 때(보름·그믐) 달과 해가 만드는 부풂이 겹쳐 조차가 가장 크다 — 사리. 해와 달이 직각일 때(상현·하현) 서로 깎아 조차가 가장 작다 — 조금. 사리와 조금은 약 15 일마다 번갈아 온다.");
+        PP.info(bl, "달과 해가 함께 만든 부풂", "달 쪽 부풂과 해 쪽 부풂을 더한 모양. 한 줄일 때 길쭉하고, 직각일 때 둥글어진다(크게 과장했다).");
+        for (const dz of [-2.4, 0, 2.4]) { const r = B.MeshBuilder.CreateCylinder("snRay", { height: 22, diameter: 0.08 }, scene); r.rotation.z = Math.PI / 2; r.position.copyFrom(C.add(V3(-20, 0.3, dz))); r.material = M.mat("snRayMat", { color: "#ffe9a0", unlit: true }); r.isPickable = false; }
+        const gT = new B.DynamicTexture("snGraph", { width: 1000, height: 300 }, scene, true);
+        const gp = B.MeshBuilder.CreatePlane("snBoard", { width: 20, height: 6 }, scene); gp.position.copyFrom(C.add(V3(0, -11, 0))); gp.material = boardMat4("snBoardMat", gT); gp.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(gp);
+        PP.info(gp, "한 달 동안의 조차", "가로: 날짜(음력), 세로: 조차. 보름과 그믐 무렵 크고(사리) 상현·하현 무렵 작다(조금). 노란 점이 모형의 지금 날짜이다.");
+        const amp = (psi) => Math.hypot(1 + 0.46 * Math.cos(2 * psi), 0.46 * Math.sin(2 * psi)); // psi: 해와 달 사이 각
+        const rangeOf = (a) => 3.4 + ((a - 0.54) / 0.92) * 4.6;    // 조금 약 3.4 m ~ 사리 약 8 m
+        const phaseName = (d) => (d < 1.5 || d > 28 ? "그믐 (사리)" : d < 6 ? "초승" : d < 9.5 ? "상현 (조금)" : d < 13.5 ? "차오르는 달" : d < 16.5 ? "보름 (사리)" : d < 21 ? "기우는 달" : d < 24.5 ? "하현 (조금)" : "그믐달");
+        const tPh = ctx.label("", C.add(V3(0, 6.5, 0)), { cls: "val", maxDist: 140 });
+        ctx.label("사리와 조금 (해·지구·달)", C.add(V3(0, 9.5, 0)), { cls: "big", maxDist: 160 });
+        ctx.label("해", sun.position.add(V3(0, 5, 0)), { cls: "hot", maxDist: 160 });
+        const st = { t: 30, day: 0, range: 6, name: "" };
+        let drawT = 0;
+        const draw = () => { const g = gT.getContext(), W = 1000, H = 300, L = 60, R = 980, X = (d) => L + (d / 29.5) * (R - L), Y = (r) => H - 40 - ((r - 2.5) / 6.5) * (H - 80);
+          g.fillStyle = "#0e1e2c"; g.fillRect(0, 0, W, H);
+          g.strokeStyle = "rgba(255,255,255,.15)"; g.lineWidth = 2; for (const d of [0, 7.4, 14.8, 22.1, 29.5]) { g.beginPath(); g.moveTo(X(d), 20); g.lineTo(X(d), H - 40); g.stroke(); }
+          g.strokeStyle = "#4ab4ff"; g.lineWidth = 6; g.beginPath(); for (let i = 0; i <= 200; i++) { const d = (29.5 * i) / 200, r = rangeOf(amp((TAU * d) / 29.5)); i ? g.lineTo(X(d), Y(r)) : g.moveTo(X(d), Y(r)); } g.stroke();
+          g.font = "bold 24px sans-serif"; g.fillStyle = "#cfd8e0"; g.textAlign = "center";
+          [["그믐", 0], ["상현", 7.4], ["보름", 14.8], ["하현", 22.1], ["그믐", 29.5]].forEach(([t, d]) => g.fillText(t, X(d), H - 10));
+          g.fillStyle = "#ff9f5a"; g.fillText("사리", X(0.6) + 30, Y(8) - 8); g.fillText("사리", X(14.8), Y(8) - 8); g.fillStyle = "#9fd2ff"; g.fillText("조금", X(7.4), Y(3.4) + 34); g.fillText("조금", X(22.1), Y(3.4) + 34);
+          g.textAlign = "left"; g.fillStyle = "#4ab4ff"; g.fillText("조차 (m)", 8, 26);
+          g.fillStyle = "#ffe14a"; g.strokeStyle = "#000"; g.lineWidth = 3; g.beginPath(); g.arc(X(st.day), Y(st.range), 13, 0, TAU); g.fill(); g.stroke();
+          gT.update(); };
+        return {
+          C, st,
+          update(dt) {
+            st.t += dt; const psi = (TAU * st.t) / TMONTH; st.day = (((st.t / TMONTH) % 1) + 1) % 1 * 29.5;
+            // 해는 −x 쪽. psi = 0: 달이 해 쪽(그믐), π: 반대(보름)
+            mn.position.set(-RM * Math.cos(psi), 0, -RM * Math.sin(psi));
+            dark.rotation.set(0, 0, -Math.PI / 2); dark.position.set(0, 0, 0); // 해 반대쪽 반구를 어둡게
+            const c = Math.cos(2 * psi) * 1 + 0.46, s2 = Math.sin(2 * psi);
+            const a = amp(psi), dirA = Math.atan2(-s2, c) / 2;
+            bl.scaling.set(1 + 0.16 * a, 1 - 0.07 * a, 1 - 0.07 * a); bl.rotation.y = dirA + Math.PI; e.rotation.y += dt * 0.6;
+            st.range = rangeOf(a); st.name = phaseName(st.day);
+            tPh.el.textContent = `음력 약 ${Math.floor(st.day) + 1}일 · ${st.name} · 조차 약 ${st.range.toFixed(1)} m`;
+            drawT -= dt; if (drawT <= 0 && B.Vector3.Distance(scene.activeCamera.position, gp.position) < 200) { drawT = 0.2; draw(); }
+          },
+        };
+      })();
+
+      // (2) 조류 발전(울돌목형): 둑 없이 빠른 바닷물 흐름으로 물속 풍차를 돌린다
+      const stream = (() => {
+        const C = V3(-52, 40, 318), HX = 14, HZ = 5, HY = 6;
+        const tank = B.MeshBuilder.CreateBox("tsTank", { width: 2 * HX, height: 2 * HY, depth: 2 * HZ }, scene); tank.position.copyFrom(C);
+        tank.material = M.mat("tsWater", { color: "#2a86c8", alpha: 0.2, spec: 0.8, double: true }); tank.metadata = { noShadow: true, noOcclude: true }; tank.isPickable = false;
+        const bed = B.MeshBuilder.CreateBox("tsBed", { width: 2 * HX + 0.4, height: 1.2, depth: 2 * HZ + 0.4 }, scene); bed.position.copyFrom(C.add(V3(0, -HY - 0.6, 0))); bed.material = M.sand;
+        const surf = B.MeshBuilder.CreatePlane("tsSurf", { width: 2 * HX, height: 2 * HZ }, scene); surf.rotation.x = Math.PI / 2; surf.position.copyFrom(C.add(V3(0, HY, 0))); surf.material = M.mat("tsSurfMat", { color: "#7fd0ff", alpha: 0.35, double: true }); surf.isPickable = false;
+        PP.info(bed, "조류 발전 모형 (울돌목형)", "둑을 쌓지 않고, 좁은 물길에서 빠르게 흐르는 바닷물(조류)로 물속의 풍차를 돌리는 방식. 진도 울돌목은 물살이 초속 5 m 넘게 빨라 우리나라 첫 조류 발전 시험 설비(1 MW 급)가 세워졌다.");
+        const pile = B.MeshBuilder.CreateCylinder("tsPile", { height: HY + 0.2, diameter: 0.9 }, scene); pile.position.copyFrom(C.add(V3(0, -HY / 2, 0))); pile.material = M.mat("tsPileMat", { color: "#d9b13a", metal: true });
+        const yawN = new B.TransformNode("tsYaw", scene); yawN.position.copyFrom(C.add(V3(0, 0.4, 0)));
+        const nac = B.MeshBuilder.CreateCapsule("tsNacelle", { radius: 0.75, height: 4.2, orientation: B.Vector3.Right(), tessellation: 20 }, scene); nac.parent = yawN; nac.material = M.mat("tsNacMat", { color: "#e8ecef", spec: 0.4 });
+        const rot = new B.TransformNode("tsRotor", scene); rot.parent = yawN; rot.position.x = -2.3;
+        const hub = B.MeshBuilder.CreateSphere("tsHub", { diameter: 1.3, segments: 16 }, scene); hub.parent = rot; hub.material = M.mat("tsHubMat", { color: "#f0c040", spec: 0.4 });
+        const blade = B.MeshBuilder.CreateBox("tsBlade", { width: 0.16, height: 4.4, depth: 0.7 }, scene); blade.parent = rot; blade.material = M.mat("tsBladeMat", { color: "#f4f6f8", spec: 0.5 });
+        for (let k = 0; k < 3; k++) blade.thinInstanceAdd(B.Matrix.RotationY(0.35).multiply(B.Matrix.Translation(0, 2.6, 0)).multiply(B.Matrix.RotationX((k * TAU) / 3)));
+        PP.info(blade, "물속 날개", "풍력 날개와 같은 원리(양력)로 돈다. 물은 공기보다 약 840 배 무거워(밀도), 같은 넓이·같은 빠르기라면 훨씬 큰 에너지를 얻는다. 그래서 날개가 짧고 튼튼하다.");
+        PP.info(nac, "나셀 (발전기)", "날개 축이 증속기를 거쳐 발전기를 돌린다. 밀물과 썰물 때 흐름 방향이 반대로 바뀌면 나셀을 돌리거나 날개 피치를 뒤집어 양쪽 흐름에서 모두 발전한다.");
+        const cable = B.MeshBuilder.CreateTube("tsCable", { path: [C.add(V3(0, -HY + 0.1, 0.5)), C.add(V3(6, -HY + 0.1, 3)), C.add(V3(HX, -HY + 0.1, 4))], radius: 0.12 }, scene); cable.material = M.darkSteel;
+        const NP = 340, dot = B.MeshBuilder.CreateSphere("tsDot", { diameter: 0.14, segments: 5 }, scene);
+        dot.material = M.mat("tsDotMat", { color: "#e9f6ff", unlit: true }); dot.isPickable = false; dot.alwaysSelectAsActiveMesh = true; dot.metadata = { noShadow: true };
+        if (ctx.glow) ctx.glow.addExcludedMesh(dot);
+        const dB = new Float32Array(16 * NP), Q = [];
+        for (let i = 0; i < NP; i++) { Q.push({ x: lerp(-HX, HX, Math.random()), y: lerp(-HY + 0.5, HY - 0.4, Math.random()), z: lerp(-HZ + 0.3, HZ - 0.3, Math.random()) }); dB[i * 16 + 15] = 1; }
+        dot.thinInstanceSetBuffer("matrix", dB, 16, false);
+        const tFlow = ctx.label("", C.add(V3(0, HY + 1.6, -HZ)), { cls: "val", ...MD4 });
+        ctx.label("조류 발전 (울돌목형) — 둑 없이 물살로", C.add(V3(0, HY + 4.2, 0)), { cls: "big", maxDist: 160 });
+        ctx.label("물속 날개", C.add(V3(-2.3, 3.6, -HZ)), MD4);
+        const st = { u: 0, P: 0, yaw: 0 };
+        let theta = 0;
+        return {
+          C, st,
+          update(dt, cosPh, range) {
+            const u = 5.0 * cosPh * clamp(range / 8, 0.3, 1.2); st.u = u;   // 밀물·썰물 중간에 가장 빠르고, 만조·간조 때 멈춘다(정조)
+            const au = Math.abs(u), Pr = 0.5 * 1025 * Math.PI * 8 * 8 * au ** 3 * 0.4 / 1e6; st.P = Math.min(1.0, au > 1 ? Pr : 0);
+            const tY = u >= 0 ? 0 : Math.PI; let d = tY - st.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+            if (au > 0.2) st.yaw += clamp(d, -0.9 * dt, 0.9 * dt); yawN.rotation.y = st.yaw;
+            theta += dt * (au > 1 ? 0.5 + 0.45 * Math.min(au, 4) : au * 0.25); rot.rotation.x = theta;
+            const vv = u * 1.1, step = Math.min(dt, 0.05);
+            for (let i = 0; i < NP; i++) { const q = Q[i]; q.x += vv * step;
+              if (q.x > HX) q.x -= 2 * HX; if (q.x < -HX) q.x += 2 * HX;
+              const o = i * 16; dB[o] = dB[o + 5] = dB[o + 10] = 1; dB[o + 12] = C.x + q.x; dB[o + 13] = C.y + q.y; dB[o + 14] = C.z + q.z; }
+            dot.thinInstanceBufferUpdated("matrix");
+            tFlow.el.textContent = au < 0.4 ? "정조 — 물살이 멈춤 (나셀을 돌려 반대 흐름을 기다림)" : `물살 ${au.toFixed(1)} m/s ${u > 0 ? "→ (밀물)" : "← (썰물)"} · 출력 ${(st.P * 1000).toFixed(0)} kW`;
+          },
+        };
+      })();
+
       const stateTag = ctx.label("", V3(0, DECK + 14, ZF), { cls: "big" });
 
       const s = { t: 0, hs: 0, hl: -1, mode: "대기", omega: 0, theta: 0, P: 0, gateY: 0, hist: [] };
       const TV = 60;
       const update = (dt) => {
+        spring.update(dt);
+        if (ctx.val("autoRange")) { const rr = Math.round(spring.st.range * 10) / 10; if (Math.abs(rr - ctx.val("range")) > 0.05) ctx.set("range", rr); }
         const A = ctx.val("range") / 2, Hmin = ctx.val("head");
         s.t += dt;
         const ph = (TAU * s.t) / TV;
+        stream.update(dt, Math.cos(ph), ctx.val("range"));
         s.hs = A * Math.sin(ph);
         const dh = s.hs - s.hl, op = ctx.val("op");
         let dir = 0, sluice = 0;
@@ -561,6 +676,8 @@
           runner: { label: "러너·안내 날개", target: [2.2, PY, 0], alpha: -Math.PI / 2 + 0.55, beta: 1.15, radius: 10 },
           deck: { label: "상판·크레인", target: [0, DECK + 3, bayZ(4)], alpha: -Math.PI / 2 - 0.9, beta: 0.95, radius: 48 },
           tide: { label: "조석의 원리", target: [-130, 46, 250], alpha: -Math.PI / 2 - 0.3, beta: 1.15, radius: 46 },
+          spring: { label: "사리와 조금", target: [spring.C.x - 8, spring.C.y - 3, spring.C.z], alpha: -Math.PI / 2 - 0.1, beta: 1.25, radius: 62 },
+          stream: { label: "조류 발전", target: [stream.C.x, stream.C.y, stream.C.z], alpha: -Math.PI / 2 - 0.3, beta: 1.3, radius: 36 },
           mudflat: { label: "갯벌·바다", target: [-160, 0, 150], alpha: -Math.PI / 2 + 0.25, beta: 1.12, radius: 120 },
           gate: { label: "배수 수문", target: [-2, 0, (SL_Z0 + SL_Z1) / 2], alpha: -Math.PI + 0.35, beta: 1.15, radius: 70 },
         },
@@ -576,6 +693,9 @@
             ["수차 회전수", Math.abs((s.omega * 60) / TAU).toFixed(1) + " rpm" + (s.omega < -0.05 ? " (반대 방향)" : "")],
             ["전기 출력", s.P.toFixed(0) + " MW", "good"],
             ["설비 용량", "254 MW (시화호)"],
+            ["사리·조금 모형", `${spring.st.name} · 조차 약 ${spring.st.range.toFixed(1)} m`],
+            ["조류 발전: 물살", Math.abs(stream.st.u).toFixed(1) + " m/s" + (Math.abs(stream.st.u) < 0.4 ? " (정조)" : stream.st.u > 0 ? " (밀물)" : " (썰물)")],
+            ["조류 발전 출력 (날개 지름 16 m)", (stream.st.P * 1000).toFixed(0) + " kW", "good"],
           ];
         },
         draw(g, w, h) {
